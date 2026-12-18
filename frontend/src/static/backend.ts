@@ -297,6 +297,31 @@ export const staticApi = {
       return { layer_id: l.id, title: l.title, mode_used: r.mode_used, synthetic: r.synthetic, error: r.error, source_name: r.source_name, source_url: r.source_url };
     }));
   },
+  // Геокодер ГІС Києва напряму з браузера (CORS дозволено); правила шаблону — як у backend/app/geocode.py
+  geocode: async (q: string) => {
+    let s = q.replace(/[^0-9A-Za-zА-Яа-яІіЇїЄєҐґ'’ʼ\-\s,./]/g, ' ').replace(/[’ʼ]/g, "'").replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
+    const m = s.match(/^(.*?)[\s,]+(\d+[\w\-/]*)$/u);
+    let street = m ? m[1].replace(/^[\s,]+|[\s,]+$/g, '') : s;
+    const number = m ? m[2] : '';
+    street = street.replace(/^(вулиця|вул\.?|проспект|просп\.?|бульвар|бул\.?|провулок|пров\.?|площа|пл\.?)\s+/i, '');
+    s = (number ? `%${street}, ${number}%` : `%${street}%`).replace(/'/g, "''");
+    const qs = new URLSearchParams({ where: `UPPER(full_addr) LIKE UPPER('${s}')`, outFields: 'full_addr,full_addr_short,district1',
+      outSR: '4326', f: 'geojson', resultRecordCount: '24' });
+    try {
+      const r = await fetch(`${ARCGIS}/${encodeURIComponent('Адреси')}/FeatureServer/0/query?${qs}`, { signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      if (j.error) throw new Error(JSON.stringify(j.error));
+      const results = (j.features ?? []).filter((f: any) => f.geometry?.type === 'Point').map((f: any) => {
+        const full: string = f.properties.full_addr ?? '';
+        const label = full.split(', ').filter((p) => p !== 'Україна' && !p.startsWith('м. ') && !p.endsWith(' район')).join(', ') || full;
+        return { label, district: f.properties.district1 ?? null,
+          full, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
+      }).sort((a: any, b: any) => a.label.length - b.label.length || a.label.localeCompare(b.label)).slice(0, 8);
+      return { mode_used: 'live' as const, results };
+    } catch (e: any) {
+      return { mode_used: 'fallback' as const, results: [], error: String(e?.message ?? e) };
+    }
+  },
   objectById: async (layer: string, objectid: number) => {
     const meta = await layerMeta(layer);
     if (meta.connector !== 'arcgis') throw new Error('400: object lookup is supported for ArcGIS layers only');

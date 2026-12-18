@@ -95,6 +95,17 @@ async def object_by_id(layer_id: str, objectid: int):
     return {"layer_id": layer_id, "mode_used": "live", "feature": feature, "error": None}
 
 
+@app.get("/api/geocode")
+async def geocode(q: str = Query(min_length=2, max_length=120), limit: int = Query(8, ge=1, le=20)):
+    """Пошук адреси через геокодер ГІС Києва (KYIV_API/Адреси/0): «Хрещатик 22» → точки адрес."""
+    from .geocode import search_address
+
+    try:
+        return {"mode_used": "live", "results": await search_address(q, limit)}
+    except Exception as exc:  # noqa: BLE001
+        return {"mode_used": "fallback", "results": [], "error": str(exc)}
+
+
 @app.get("/api/sources/status")
 async def sources_status():
     """Стан усіх джерел: live / fallback / stub. Для легких шарів робить реальний запит."""

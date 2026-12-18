@@ -88,6 +88,29 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
   };
 }
 
+const COVERED: RGBA = [34, 197, 94, 215];
+const UNCOVERED: RGBA = [239, 68, 68, 240];
+const SMALL: RGBA = [71, 85, 105, 150];
+
+/**
+ * Сценарій «покриття укриттями» для всього міста: колір за відстанню до найближчого укриття (`sd`, м,
+ * пораховано під час збирання тайлів). Масив кольорів рахується раз на тайл і радіус.
+ */
+function coverageData(tile: any, radius: number) {
+  if (tile._cov?.radius === radius) return tile._cov.data;
+  const pg = tile.binary.polygons;
+  const sd = pg.numericProps.sd?.value;
+  const n = pg.positions.value.length / pg.positions.size;
+  const color = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const c = sd == null ? SMALL : sd[i] > radius ? UNCOVERED : COVERED;
+    color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
+  }
+  const data = { ...tile.solid, attributes: { ...tile.solid.attributes, getFillColor: { size: 4, value: color, normalized: true } } };
+  tile._cov = { radius, data };
+  return data;
+}
+
 /** Тайли з бінарними даними: вибір повертає індекс, тож відновлюємо GeoJSON-об'єкт для підказки й картки. */
 class BinaryTileLayer extends TileLayer<any> {
   static layerName = 'BinaryTileLayer';
@@ -126,7 +149,7 @@ export class DeckController {
     if (!p) return null;
     const id = info.layer?.id.split('-')[0];
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
-    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${p.shelter_distance_m != null ? ` · до укриття ${Math.round(p.shelter_distance_m)} м` : ''}`
+    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${(p.shelter_distance_m ?? p.sd) != null ? ` · до укриття ${Math.round(p.shelter_distance_m ?? p.sd)} м` : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
       : id === 'traffic' ? `завантаженість ${Math.round((p.congestion ?? 0) * 100)}%`
       : id === 'proposals' ? `${p.status} · голосів ${p.votes}` : '';
@@ -258,10 +281,11 @@ export class DeckController {
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
+      updateTriggers: { renderSubLayers: [state.coverageRadius] },
       renderSubLayers: (props: any) => (props.data?.solid ? new SolidPolygonLayer({
         ...props,
         id: `${props.id}-solid`,
-        data: props.data.solid,
+        data: state.coverageRadius == null ? props.data.solid : coverageData(props.data, state.coverageRadius),
         binary: props.data.binary,
         _normalize: false,
         // MVT у WGS84: зовнішні кільця проти годинникової стрілки — інакше нормалі стін інвертовані й стіни темні

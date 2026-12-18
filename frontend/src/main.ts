@@ -68,6 +68,7 @@ async function loadVectorTileMeta() {
     if (!l.vector_tiles?.meta) continue;
     try {
       const m = await (await fetch(`${import.meta.env.BASE_URL}${l.vector_tiles.meta}`)).json();
+      if (l.id === 'buildings') state.buildingsMeta = m;
       state.results.set(l.id, {
         layer_id: l.id, mode_used: 'snapshot', synthetic: false, source_name: `${l.source_name} — знімок ${String(m.snapshot_at).slice(0, 10)}`,
         source_url: l.source_url, fetched_at: m.snapshot_at, feature_count: m.count, error: null, data: null,

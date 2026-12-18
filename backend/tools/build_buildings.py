@@ -35,10 +35,11 @@ import shapely
 from shapely.geometry import shape
 
 from app.config import BASE_DIR, settings
+from tools.coverage import shelter_distances
 from tools.heights import resolve_heights
 
 URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/0/query"
-FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr"]
+FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr", "district"]
 PAGE = 2000
 RAW = BASE_DIR.parent / "data" / "buildings_raw.jsonl"
 OUT = BASE_DIR.parent.parent / "frontend" / "public" / "tiles" / "buildings"
@@ -144,7 +145,8 @@ def load_raw():
             p = f["properties"]
             addr = " ".join(str(p[k]).strip() for k in ("street_type_text", "street_name", "num_addr") if p.get(k))
             geoms.append(g)
-            props.append({"objectid": int(p["objectid"]), "floors": _floors(p.get("floors")), "addr": addr})
+            props.append({"objectid": int(p["objectid"]), "floors": _floors(p.get("floors")), "addr": addr,
+                          "district": (p.get("district") or "").strip()})
     return np.array(geoms, dtype=object), props
 
 
@@ -194,6 +196,8 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> tuple
                         fp["h"] = p["h"]
                     if p.get("src", "gis") != "gis":  # osm | est — звідки взято висоту
                         fp["src"] = p["src"]
+                    if p.get("sd") is not None:  # відстань до найближчого укриття, м
+                        fp["sd"] = p["sd"]
                     if lod["attrs"] and p["addr"]:
                         fp["addr"] = p["addr"]
                     feats.append({"geometry": g, "properties": fp})
@@ -237,7 +241,7 @@ def write_pmtiles(tiles: dict[tuple[int, int, int], bytes], path: Path) -> int:
         }, {
             "name": "Будівлі Києва", "attribution": "ГІС Києва; висоти частково © учасники OpenStreetMap (ODbL)",
             "vector_layers": [{"id": "buildings", "fields": {"objectid": "Number", "floors": "Number", "h": "Number",
-                                                             "src": "String", "addr": "String"}}],
+                                                             "src": "String", "sd": "Number", "addr": "String"}}],
         })
     tmp.replace(path)
     return path.stat().st_size
@@ -256,6 +260,13 @@ def main() -> None:
     for p, f, h, s in zip(props, floors, height, src):
         p["floors"], p["src"] = int(f), s
         p["h"] = float(h) if s == "osm" and abs(h - f * 3.0) > 0.5 else None
+    try:
+        sd, crep = shelter_distances(geoms, [p["district"] for p in props])
+        for p, d in zip(props, sd):
+            p["sd"] = int(d)
+    except Exception as exc:  # noqa: BLE001 — без укриттів тайли все одно корисні
+        print(f"Покриття укриттями не пораховано: {exc}", file=sys.stderr)
+        crep = None
     print(f"Будую тайли z{zooms}…")
     tiles, stats = build_tiles(geoms, props, zooms)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -272,6 +283,7 @@ def main() -> None:
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
         "zooms": {str(z): v for z, v in stats.items()},
         "heights": hrep,
+        "coverage": crep,
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"Готово → {OUT}")

@@ -16,6 +16,7 @@ export interface LayerResult<T = any> {
   layer_id: string; mode_used: Mode; synthetic: boolean; source_name: string;
   source_url: string | null; fetched_at: string; feature_count: number | null; error: string | null; data: T;
 }
+export interface Address { label: string; district: string | null; full: string; lon: number; lat: number }
 export interface User { uid: string; alias: string; role: 'resident' | 'official'; provider: string }
 
 const TOKEN_KEY = 'kdt.token';
@@ -41,6 +42,7 @@ const serverApi = {
   layer: (id: string, bbox?: number[]) => req<LayerResult>(`/api/layers/${id}${bbox ? `?bbox=${bbox.join(',')}` : ''}`),
   tile: (id: string, z: number, x: number, y: number) => req<LayerResult>(`/api/tiles/${id}/${z}/${x}/${y}`),
   sources: () => req<any[]>('/api/sources/status'),
+  geocode: (q: string) => req<{ mode_used: Mode; results: Address[]; error?: string }>(`/api/geocode?q=${encodeURIComponent(q)}`),
   objectById: (layer: string, objectid: number) =>
     req<{ mode_used: Mode; feature: any | null; error: string | null }>(`/api/objects/${layer}/${objectid}`),
   twinObject: (layer: string, properties: any, lon: number, lat: number) =>

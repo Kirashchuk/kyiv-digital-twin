@@ -11,7 +11,9 @@ export const state = {
   shadows: false,                          // тіні від будівель (deck.gl 9.4: під час тіней вибір об'єктів вимкнено)
   terrain: false,
   floodLevel: null as number | null,        // абсолютна позначка води, м
-  coverage: null as any,                    // результат аналізу покриття укриттями
+  coverage: null as any,                    // результат аналізу покриття укриттями (видима область, API)
+  coverageRadius: null as number | null,    // сценарій на все місто: будівлі далі за радіус, м (дані з тайлів)
+  buildingsMeta: null as any,               // паспорт знімка будівель: дата, висоти, гістограми покриття
   buildingColor: 'floors' as 'floors' | 'coverage',
   user: null as User | null,
   pickMode: null as null | ((lon: number, lat: number) => void),

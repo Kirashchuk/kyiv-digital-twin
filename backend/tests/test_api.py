@@ -44,6 +44,14 @@ def test_catalog_exposes_vector_tiles(client):
     assert vt["minzoom"] <= 12 and vt["maxzoom"] >= 14 and vt["tile_size"] in (512, 1024)
 
 
+def test_geocode_where_is_safe_and_formatted():
+    from app.geocode import build_where
+    assert build_where("Хрещатик 22") == "UPPER(full_addr) LIKE UPPER('%Хрещатик, 22%')"
+    assert build_where("вул. Прорізна, 10-А") == "UPPER(full_addr) LIKE UPPER('%Прорізна, 10-А%')"
+    assert "''" in build_where("Солом'янська 5")           # апостроф екранується
+    assert ";" not in build_where("x'; DROP TABLE t; --")  # сторонні символи прибрано
+
+
 def test_object_by_id_offline(client):
     r = client.get("/api/objects/buildings/123").json()
     assert r["mode_used"] == "stub" and r["feature"] is None
