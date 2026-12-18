@@ -93,7 +93,7 @@ export class DeckController {
     if (!p) return null;
     const id = info.layer?.id.split('-')[0];
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
-    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.shelter_distance_m != null ? ` · до укриття ${Math.round(p.shelter_distance_m)} м` : ''}`
+    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${p.shelter_distance_m != null ? ` · до укриття ${Math.round(p.shelter_distance_m)} м` : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
       : id === 'traffic' ? `завантаженість ${Math.round((p.congestion ?? 0) * 100)}%`
       : id === 'proposals' ? `${p.status} · голосів ${p.votes}` : '';
@@ -208,7 +208,7 @@ export class DeckController {
         extruded: true, filled: true, stroked: false, wireframe: false,
         // MVT у WGS84: зовнішні кільця проти годинникової стрілки — інакше нормалі стін інвертовані й стіни темні
         _windingOrder: 'CCW',
-        getElevation: (f: any) => (f.properties.floors || 1) * mpf,
+        getElevation: (f: any) => f.properties.h ?? (f.properties.floors || 1) * mpf,
         getFillColor: (f: any) => floorsColor(f.properties.floors || 1),
         material,
       }),

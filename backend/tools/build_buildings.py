@@ -7,7 +7,8 @@
    * z12–13: спрощена геометрія, лише objectid і поверховість;
    * z14–15: повна геометрія, поверховість і адреса;
    * порожні тайли в межах Києва — файли нульового розміру (без 404 у браузері).
-3. Пише meta.json: дата знімка, кількість будівель, розміри тайлів.
+3. Висота кожної будівлі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py).
+4. Пише meta.json: дата знімка, кількість будівель, розміри тайлів, джерела висот і точність оцінки.
 
 Запуск: .venv/Scripts/python -m tools.build_buildings [--refresh]
 Потрібно: pip install -r requirements-tools.txt
@@ -30,6 +31,7 @@ import shapely
 from shapely.geometry import shape
 
 from app.config import BASE_DIR, settings
+from tools.heights import resolve_heights
 
 URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/0/query"
 FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr"]
@@ -180,6 +182,10 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
                         continue
                     p = props[i]
                     fp = {"objectid": p["objectid"], "floors": p["floors"]}
+                    if p.get("h") is not None:  # точна висота з OSM, якщо відрізняється від поверхи × 3 м
+                        fp["h"] = p["h"]
+                    if p.get("src", "gis") != "gis":  # osm | est — звідки взято висоту
+                        fp["src"] = p["src"]
                     if lod["attrs"] and p["addr"]:
                         fp["addr"] = p["addr"]
                     feats.append({"geometry": g, "properties": fp})
@@ -211,7 +217,12 @@ def main() -> None:
     snapshot_at = datetime.fromtimestamp(RAW.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
     t = time.time()
     geoms, props = load_raw()
-    print(f"Завантажено {len(props)} будівель з {RAW.name} за {time.time() - t:.0f} с; будую тайли z{zooms}…")
+    print(f"Завантажено {len(props)} будівель з {RAW.name} за {time.time() - t:.0f} с")
+    floors, height, src, hrep = resolve_heights(geoms, np.array([p["floors"] for p in props]), refresh_osm=refresh)
+    for p, f, h, s in zip(props, floors, height, src):
+        p["floors"], p["src"] = int(f), s
+        p["h"] = float(h) if s == "osm" and abs(h - f * 3.0) > 0.5 else None
+    print(f"Будую тайли z{zooms}…")
     stats = build_tiles(geoms, props, zooms)
     meta_path = OUT / "meta.json"
     old = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
@@ -220,6 +231,7 @@ def main() -> None:
         "minzoom": min(LOD), "maxzoom": max(LOD), "bounds": list(settings.kyiv_bbox), "tile_size": 512,
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
         "zooms": {**old.get("zooms", {}), **{str(z): v for z, v in stats.items()}},
+        "heights": hrep,
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"Готово → {OUT}")

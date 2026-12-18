@@ -43,33 +43,65 @@
    "tiles": 56,
    "non_empty": 35,
    "features": 83805,
-   "total_kb": 2678,
-   "max_tile_kb": 355,
-   "mean_tile_kb": 76.5
+   "total_kb": 2772,
+   "max_tile_kb": 364,
+   "mean_tile_kb": 79.2
   },
   "13": {
    "tiles": 196,
    "non_empty": 104,
    "features": 139566,
-   "total_kb": 4811,
-   "max_tile_kb": 195,
-   "mean_tile_kb": 46.3
+   "total_kb": 4977,
+   "max_tile_kb": 196,
+   "mean_tile_kb": 47.9
   },
   "14": {
    "tiles": 756,
    "non_empty": 318,
    "features": 211403,
-   "total_kb": 9908,
-   "max_tile_kb": 182,
-   "mean_tile_kb": 31.2
+   "total_kb": 10153,
+   "max_tile_kb": 184,
+   "mean_tile_kb": 31.9
   },
   "15": {
    "tiles": 2970,
    "non_empty": 991,
    "features": 211403,
-   "total_kb": 10034,
-   "max_tile_kb": 70,
-   "mean_tile_kb": 10.1
+   "total_kb": 10310,
+   "max_tile_kb": 73,
+   "mean_tile_kb": 10.4
   }
+ },
+ "heights": {
+  "sources": {
+   "ГІС Києва": 85509,
+   "OpenStreetMap": 15246,
+   "оцінка за сусідніми будинками": 110648
+  },
+  "gis_floors_missing": 118486,
+  "osm_buildings_with_levels": 45513,
+  "osm_matched": 29948,
+  "gis_1_floor_corrected_by_osm": 1901,
+  "gis_1_floor_large_reestimated": 5507,
+  "estimate_check": {
+   "sample": 20000,
+   "mae_floors": 1.67,
+   "within_1_floor": 0.736,
+   "within_2_floors": 0.814,
+   "mae_if_all_1_floor": 2.96
+  },
+  "area_defaults": {
+   "0–50 м²": 1.0,
+   "50–100 м²": 1.0,
+   "100–200 м²": 1.0,
+   "200–400 м²": 2.0,
+   "400–700 м²": 4.0,
+   "700–1000 м²": 5.0,
+   "1000–1500 м²": 5.0,
+   "1500–2500 м²": 5.0,
+   "2500–5000 м²": 4.0,
+   "5000–∞ м²": 3.0
+  },
+  "osm_license": "© OpenStreetMap contributors, ODbL"
  }
 }

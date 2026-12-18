@@ -17,7 +17,11 @@ const ATTR: Record<string, string> = {
   type_building: 'Тип будівлі', owner: 'Власник / утримувач', type_ownership: 'Форма власності', working_time: 'Режим роботи',
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
+  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
+};
+const HEIGHT_SRC: Record<string, string> = {
+  gis: 'ГІС Києва (поверховість)', osm: 'OpenStreetMap (ГІС без поверховості)', est: 'оцінка за сусідніми будинками (немає в ГІС і OSM)',
 };
 const HIDE = new Set(['id', 'creator', 'editor', 'creationdate', 'editdate', 'koatyy1', 'objectid', 'globalid', 'guid', 'rgb', 'Shape__Area', 'Shape__Length']);
 
@@ -38,10 +42,16 @@ export async function showObject(layerId: string, info: PickingInfo) {
   document.querySelector<HTMLButtonElement>('[data-tab=object]')!.click();
   tab.innerHTML = '<p class="hint">Збираю дані з джерел…</p>';
   if (layerId === 'buildings' && props.objectid != null) {
+    // висота 3D-моделі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py)
+    const height = {
+      height_3d: `${Math.round((props.h ?? (props.floors || 1) * 3) * 10) / 10} м · ${props.floors || 1} пов.`,
+      height_source: HEIGHT_SRC[props.src ?? 'gis'] ?? props.src,
+    };
     try {
       const r = await api.objectById('buildings', props.objectid);
       if (r.feature) { f = r.feature; props = { ...r.feature.properties }; geom = r.feature.geometry; }
     } catch { /* лишаємо дані тайла */ }
+    props = { ...height, ...props }; // висота — першими рядками картки
   }
   geom ??= { type: 'Point', coordinates: (info.coordinate ?? []).slice(0, 2) };
   const [lon, lat] = centroid(geom);
