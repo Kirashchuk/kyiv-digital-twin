@@ -8,6 +8,7 @@
 * **Архітектура і API:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 * **Джерела даних (реальні / заглушки):** [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)
 * **Дорожня карта і відповідність Програмі та Virtual Singapore:** [docs/ROADMAP.md](docs/ROADMAP.md)
+* **Роадмап покращень (усе місто в 3D, швидкодія, живі дані):** [docs/IMPROVEMENT_ROADMAP.md](docs/IMPROVEMENT_ROADMAP.md)
 
 ## Що вміє каркас
 
