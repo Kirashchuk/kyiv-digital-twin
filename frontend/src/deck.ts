@@ -3,7 +3,8 @@ import { MapboxOverlay } from '@deck.gl/mapbox';
 import { AmbientLight, DirectionalLight, LightingEffect, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer } from '@deck.gl/geo-layers';
-import { load } from '@loaders.gl/core';
+import { load, parse } from '@loaders.gl/core';
+import { PMTiles } from 'pmtiles';
 import { binaryToGeojson } from '@loaders.gl/gis';
 import { MVTLoader } from '@loaders.gl/mvt';
 // Воркер розбору MVT — власний файл збірки, а не CDN: працює і офлайн, і на GitHub Pages.
@@ -182,13 +183,22 @@ export class DeckController {
    * з ClipExtension), а розбір у воркері одразу дає бінарні дані в WGS84: висота в метрах, вибір — у градусах.
    * Тайл 512 px: на загальному виді міста це ~20 файлів, у центрі на z14 — ~12. Атрибути картки — на вимогу.
    */
+  private pmtiles: PMTiles | null = null;
+
   private buildingsLayer(meta: LayerMeta) {
-    const vt = meta.vector_tiles ?? { url: 'tiles/buildings/{z}/{x}/{y}.pbf', minzoom: 12, maxzoom: 15 };
+    const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', minzoom: 12, maxzoom: 15 };
     const mpf = meta.style.meters_per_floor ?? 3;
     const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
+    const url = `${import.meta.env.BASE_URL}${vt.url}`;
+    const mvt = (index: any) => ({
+      mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
+    });
+    // PMTiles: один архів, тайли — запитами діапазонів; gzip усередині розпаковує браузер.
+    if (vt.format === 'pmtiles') this.pmtiles ??= new PMTiles(new URL(url, location.href).href);
+    const archive = vt.format === 'pmtiles' ? this.pmtiles : null;
     return new BinaryTileLayer({
       id: 'buildings',
-      data: `${import.meta.env.BASE_URL}${vt.url}`,
+      data: url,
       minZoom: vt.minzoom,
       maxZoom: vt.maxzoom,
       extent: KYIV_EXTENT,
@@ -197,10 +207,13 @@ export class DeckController {
       pickable: true,
       autoHighlight: true,
       highlightColor: [56, 189, 248, 200],
-      getTileData: ({ url, index, signal }: any) => url ? load(url, MVTLoader, {
-        mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
-        fetch: { signal },
-      } as any) : null,
+      getTileData: async ({ url: tileUrl, index, signal }: any) => {
+        if (archive) {
+          const r = await archive.getZxy(index.z, index.x, index.y, signal);
+          return r?.data ? parse(r.data, MVTLoader, mvt(index) as any) : null;
+        }
+        return tileUrl ? load(tileUrl, MVTLoader, { ...mvt(index), fetch: { signal } } as any) : null;
+      },
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       renderSubLayers: (props: any) => new GeoJsonLayer({
         ...props,

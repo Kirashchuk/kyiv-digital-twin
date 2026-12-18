@@ -2,3 +2,4 @@
 -r requirements.txt
 shapely==2.2.0
 mapbox-vector-tile==2.3.0
+pmtiles==3.8.2

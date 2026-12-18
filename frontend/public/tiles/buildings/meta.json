@@ -2,6 +2,10 @@
  "layer": "buildings",
  "snapshot_at": "2026-12-18T15:53:58+00:00",
  "count": 211403,
+ "generated_at": "2026-12-18T16:56:06+00:00",
+ "archive": "buildings.pmtiles",
+ "archive_mb": 14.0,
+ "tiles": 1448,
  "minzoom": 12,
  "maxzoom": 15,
  "bounds": [

@@ -47,8 +47,9 @@ layers:
     mode: auto
     tiled: true          # 3D-шар — готові векторні тайли (tools/build_buildings.py)
     min_zoom: 14         # живі GeoJSON-тайли /api/tiles (аналіз покриття укриттями)
-    vector_tiles:        # статичні MVT усіх будівель; атрибути картки — на вимогу за objectid
-      url: tiles/buildings/{z}/{x}/{y}.pbf
+    vector_tiles:        # статичні MVT усіх будівель в архіві PMTiles; атрибути картки — на вимогу за objectid
+      url: tiles/buildings.pmtiles
+      format: pmtiles
       meta: tiles/buildings/meta.json
       minzoom: 12
       maxzoom: 15

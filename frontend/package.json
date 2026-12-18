@@ -18,7 +18,8 @@
     "@loaders.gl/core": "^4.5.5",
     "@loaders.gl/gis": "^4.5.5",
     "@loaders.gl/mvt": "^4.5.5",
-    "maplibre-gl": "^6.22.0"
+    "maplibre-gl": "^6.22.0",
+    "pmtiles": "^4.5.0"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1",

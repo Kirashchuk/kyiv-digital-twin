@@ -2,13 +2,15 @@
 
 1. Вивантажує всі будівлі з ГІС Києва (KYIV_API/Адреси_полі/0) сторінками по 2 000
    у backend/data/buildings_raw.jsonl (повторний запуск бере файл, якщо він свіжий).
-2. Будує тайли z12–z15 у frontend/public/tiles/buildings/{z}/{x}/{y}.pbf:
+2. Висота кожної будівлі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py).
+3. Будує тайли MVT z12–z15 і пакує їх в один архів frontend/public/tiles/buildings.pmtiles
+   (gzip усередині, браузер читає потрібні тайли запитами діапазонів):
    * кожна будівля потрапляє цілою в тайл свого центроїда (без розрізів на межах);
-   * z12–13: спрощена геометрія, лише objectid і поверховість;
+   * z12–13: спрощена геометрія, лише objectid, поверховість і джерело висоти;
    * z14–15: повна геометрія, поверховість і адреса;
-   * порожні тайли в межах Києва — файли нульового розміру (без 404 у браузері).
-3. Висота кожної будівлі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py).
-4. Пише meta.json: дата знімка, кількість будівель, розміри тайлів, джерела висот і точність оцінки.
+   * порожні тайли не зберігаються (архів сам повідомляє, що тайла немає).
+4. Пише tiles/buildings/meta.json: дата знімка, кількість будівель, розміри тайлів, джерела висот
+   і точність оцінки.
 
 Запуск: .venv/Scripts/python -m tools.build_buildings [--refresh]
 Потрібно: pip install -r requirements-tools.txt
@@ -16,8 +18,10 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import math
+import shutil
 import sys
 import time
 from collections import defaultdict
@@ -38,6 +42,7 @@ FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr"]
 PAGE = 2000
 RAW = BASE_DIR.parent / "data" / "buildings_raw.jsonl"
 OUT = BASE_DIR.parent.parent / "frontend" / "public" / "tiles" / "buildings"
+PMTILES = OUT.parent / "buildings.pmtiles"
 RAW_MAX_AGE_S = 7 * 24 * 3600
 # Рівні деталізації для тайла 512 px:
 #   extent   — сітка координат тайла (1024 на z12 ≈ 2 одиниці на піксель: дельти вміщаються в 1 байт);
@@ -138,7 +143,9 @@ def load_raw():
     return np.array(geoms, dtype=object), props
 
 
-def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
+def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> tuple[dict, dict]:
+    """Повертає (тайли {(z, x, y): MVT}, статистика). Порожні тайли не зберігаються."""
+    tiles: dict[tuple[int, int, int], bytes] = {}
     cent = shapely.centroid(geoms)
     lon, lat = shapely.get_x(cent), shapely.get_y(cent)
     # площа сліду в м² (локальна рівнопроміжна апроксимація біля широти Києва)
@@ -156,16 +163,12 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
         for i in np.nonzero(keep)[0]:
             groups[(int(tx[i]), int(ty[i]))].append(int(i))
         xr, yr = _tile_range(z)
-        zdir = OUT / str(z)
         sizes = []
         written = 0
         for x in xr:
-            (zdir / str(x)).mkdir(parents=True, exist_ok=True)
             for y in yr:
                 idx = groups.pop((x, y), [])
-                path = zdir / str(x) / f"{y}.pbf"
                 if not idx:
-                    path.write_bytes(b"")
                     continue
 
                 def to_tile(coords: np.ndarray, x=x, y=y) -> np.ndarray:
@@ -193,7 +196,9 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
                     [{"name": "buildings", "features": feats}],
                     default_options={"extents": extent, "y_coord_down": True},
                 ) if feats else b""
-                path.write_bytes(data)
+                if not data:
+                    continue
+                tiles[(z, x, y)] = data
                 sizes.append(len(data))
                 written += len(feats)
         if groups:
@@ -204,14 +209,38 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
             "mean_tile_kb": round(sum(sizes) / len(sizes) / 1024, 1) if sizes else 0,
         }
         print(f"  z{z}: {stats[z]} — {time.time() - t:.0f} с")
-    return stats
+    return tiles, stats
+
+
+def write_pmtiles(tiles: dict[tuple[int, int, int], bytes], path: Path) -> int:
+    """Один архів PMTiles v3 із gzip усередині: GitHub Pages не стискає .pbf, а браузер читає
+    потрібні тайли HTTP-запитами діапазонів (Range)."""
+    from pmtiles.tile import Compression, TileType, zxy_to_tileid
+    from pmtiles.writer import Writer
+
+    minx, miny, maxx, maxy = settings.kyiv_bbox
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("wb") as fh:
+        w = Writer(fh)
+        for tid, data in sorted((zxy_to_tileid(z, x, y), d) for (z, x, y), d in tiles.items()):
+            w.write_tile(tid, gzip.compress(data, compresslevel=9, mtime=0))
+        e7 = lambda v: int(round(v * 1e7))  # noqa: E731
+        w.finalize({
+            "tile_type": TileType.MVT, "tile_compression": Compression.GZIP,
+            "min_lon_e7": e7(minx), "min_lat_e7": e7(miny), "max_lon_e7": e7(maxx), "max_lat_e7": e7(maxy),
+            "center_zoom": 12, "center_lon_e7": e7(30.5234), "center_lat_e7": e7(50.4501),
+        }, {
+            "name": "Будівлі Києва", "attribution": "ГІС Києва; висоти частково © учасники OpenStreetMap (ODbL)",
+            "vector_layers": [{"id": "buildings", "fields": {"objectid": "Number", "floors": "Number", "h": "Number",
+                                                             "src": "String", "addr": "String"}}],
+        })
+    tmp.replace(path)
+    return path.stat().st_size
 
 
 def main() -> None:
     refresh = "--refresh" in sys.argv
     zooms = sorted(LOD)
-    if "--zooms" in sys.argv:  # перебудувати лише частину рівнів, напр. --zooms 12,13
-        zooms = [int(v) for v in sys.argv[sys.argv.index("--zooms") + 1].split(",")]
     if refresh or not RAW.exists() or time.time() - RAW.stat().st_mtime > RAW_MAX_AGE_S:
         asyncio.run(download())
     snapshot_at = datetime.fromtimestamp(RAW.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
@@ -223,14 +252,20 @@ def main() -> None:
         p["floors"], p["src"] = int(f), s
         p["h"] = float(h) if s == "osm" and abs(h - f * 3.0) > 0.5 else None
     print(f"Будую тайли z{zooms}…")
-    stats = build_tiles(geoms, props, zooms)
+    tiles, stats = build_tiles(geoms, props, zooms)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for old_dir in [d for d in OUT.iterdir() if d.is_dir() and d.name.isdigit()]:  # тайли-файли версії 0.2
+        shutil.rmtree(old_dir)
+    size = write_pmtiles(tiles, PMTILES)
+    print(f"PMTiles: {len(tiles)} тайлів, {size / 2**20:.1f} МБ → {PMTILES}")
     meta_path = OUT / "meta.json"
-    old = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     meta = {
         "layer": "buildings", "snapshot_at": snapshot_at, "count": len(props),
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "archive": PMTILES.name, "archive_mb": round(size / 2**20, 1), "tiles": len(tiles),
         "minzoom": min(LOD), "maxzoom": max(LOD), "bounds": list(settings.kyiv_bbox), "tile_size": 512,
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
-        "zooms": {**old.get("zooms", {}), **{str(z): v for z, v in stats.items()}},
+        "zooms": {str(z): v for z, v in stats.items()},
         "heights": hrep,
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

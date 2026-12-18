@@ -11,6 +11,7 @@ import { initScenarios } from './ui/scenarios';
 import { initTopbar, renderStatusChips } from './ui/topbar';
 
 async function boot() {
+  registerServiceWorker();
   initTabs();
   if (STATIC) {
     const b = document.createElement('div');
@@ -73,6 +74,17 @@ async function loadVectorTileMeta() {
       });
     } catch { /* немає паспорта — лишається позначка TILED */ }
   }
+}
+
+declare const __BUILD_ID__: string;
+declare const __TILES_ID__: string;
+
+/** Кеш тайлів будівель і збірки для повторних відкриттів (лише в зібраній версії, не в режимі розробки). */
+function registerServiceWorker() {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  if (new URLSearchParams(location.search).has('nosw')) return; // для порівняльних вимірювань
+  const url = `${import.meta.env.BASE_URL}sw.js?v=${__BUILD_ID__}&t=${__TILES_ID__}`;
+  navigator.serviceWorker.register(url).catch((e) => console.warn('service worker', e));
 }
 
 function initTabs() {

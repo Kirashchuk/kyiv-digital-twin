@@ -1,17 +1,22 @@
 // Вимірювання швидкодії 3D-шару будівель у справжньому браузері (Chrome або Edge через playwright-core).
 //
-//   node tools/perf.mjs [url] [--headed] [--browser=chrome|msedge]
+//   node tools/perf.mjs [url] [--headed] [--browser=chrome|msedge] [--no-repeat]
 //
-// Для кожного виду — окремий «холодний» профіль без кешу: час до першого й останнього тайла будівель,
-// кількість запитів і обсяг даних будівель, FPS під час рівномірного обертання карти на 120° за 4 с.
-// Розуміє і нові векторні тайли (/tiles/buildings/…), і старі GeoJSON-тайли (/api/tiles/buildings/…
-// або прямі запити до ArcGIS Адреси_полі/0) — тож можна порівняти з попередньою версією.
+// Для кожного виду — окремий «холодний» профіль без кешу: час до готовності шару будівель, кількість запитів
+// і обсяг даних будівель з мережі, FPS під час рівномірного обертання карти на 120° за 4 с. Потім — повторне
+// відкриття того самого виду в тому ж профілі (кеш браузера / Service Worker): скільки ще йде з мережі.
+// Розуміє нові тайли (buildings.pmtiles, /tiles/buildings/…) і старі GeoJSON-тайли (/api/tiles/buildings/…
+// або прямі запити до ArcGIS Адреси_полі/0) — тож можна порівняти з попередніми версіями.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+
+// Запити, які робить сам Service Worker, Playwright показує лише з цим прапорцем.
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+const { chromium } = await import('playwright-core');
 
 const args = process.argv.slice(2);
 const url = (args.find((a) => !a.startsWith('--')) ?? 'http://localhost:5173/').replace(/#.*$/, '');
 const headed = args.includes('--headed');
+const repeat = !args.includes('--no-repeat');
 const channel = (args.find((a) => a.startsWith('--browser=')) ?? '--browser=chrome').split('=')[1];
 
 const VIEWS = [
@@ -21,9 +26,55 @@ const VIEWS = [
 ];
 const SERVICE = encodeURIComponent('Адреси_полі');
 const isBuildings = (u) =>
-  u.includes('/tiles/buildings/') && !u.endsWith('meta.json')
+  u.includes('buildings.pmtiles')
+  || (u.includes('/tiles/buildings/') && !u.endsWith('meta.json'))
   || u.includes('/api/tiles/buildings/')
   || (u.includes(SERVICE) && u.includes('/FeatureServer/0/query') && !u.includes('objectid%3D'));
+
+/**
+ * Відкриває вид (navigate) і чекає готовності шару будівель. Рахує лише байти, що прийшли з мережі:
+ * відповіді сторінці від Service Worker не рахуються, а запити, які SW робить у мережу, — рахуються.
+ */
+async function measureLoad(page, navigate) {
+  const ctx = page.context();
+  const reqs = new Map();
+  let t0 = 0, first = null, last = null, bytes = 0, count = 0, cached = 0;
+  const onReq = (r) => { if (isBuildings(r.url())) reqs.set(r, 'pending'); };
+  const onDone = async (r) => {
+    if (!reqs.has(r)) return;
+    reqs.set(r, 'done');
+    const fromSwToNet = !!r.serviceWorker();
+    const resp = await r.response().catch(() => null);
+    if (!fromSwToNet) { const t = performance.now() - t0; first ??= t; last = t; }
+    if (!fromSwToNet && resp?.fromServiceWorker()) { cached++; return; }
+    count++;
+    try { bytes += (await r.sizes()).responseBodySize; } catch { /* */ }
+  };
+  const onFail = (r) => { if (reqs.has(r)) reqs.set(r, 'failed'); };
+  ctx.on('request', onReq); ctx.on('requestfinished', onDone); ctx.on('requestfailed', onFail);
+  t0 = performance.now();
+  await navigate();
+  const deadline = Date.now() + 60_000;
+  let quietSince = Date.now(), seen = 0, readyAt = null;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(200);
+    const st = await page.evaluate(() => {
+      const d = window.__kdt?.deck?.overlay?._deck;
+      if (!d) return null;
+      const l = d.layerManager?.getLayers().find((x) => x.id === 'buildings');
+      return l ? { loaded: l.isLoaded, tiles: l.state?.tileset?.selectedTiles?.length ?? 0 } : { loaded: false, tiles: 0 };
+    }).catch(() => null);
+    if (st?.loaded && st.tiles > 0) { readyAt = performance.now() - t0; break; }
+    const pending = [...reqs.values()].filter((s) => s === 'pending').length;
+    if (reqs.size !== seen || pending) { seen = reqs.size; quietSince = Date.now(); }
+    if (st === null && Date.now() - quietSince > 1500 && (count > 0 || performance.now() - t0 > 45_000)) break;
+  }
+  await page.waitForTimeout(400); // дочитати розміри відповідей
+  ctx.off('request', onReq); ctx.off('requestfinished', onDone); ctx.off('requestfailed', onFail);
+  // запити SW теж із served-from-cache не рахуються як «з кешу» — cached = відповіді сторінці від SW мінус мережеві
+  return { count, cached: Math.max(0, cached - count), kb: Math.round(bytes / 1024), first, ready: readyAt ?? last };
+}
+const s = (ms) => (ms != null ? +(ms / 1000).toFixed(2) : null);
 
 const browser = await chromium.launch({
   channel, headless: !headed,
@@ -44,39 +95,7 @@ let renderer = null;
 for (const v of VIEWS) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
-  const reqs = new Map();
-  let t0 = 0, first = null, last = null, bytes = 0, count = 0, errors = 0;
-  page.on('request', (r) => { if (isBuildings(r.url())) reqs.set(r, 'pending'); });
-  page.on('requestfinished', async (r) => {
-    if (!reqs.has(r)) return;
-    reqs.set(r, 'done');
-    const t = performance.now() - t0;
-    first ??= t; last = t; count++;
-    try { bytes += (await r.sizes()).responseBodySize; } catch { /* */ }
-  });
-  page.on('requestfailed', (r) => { if (reqs.has(r)) { reqs.set(r, 'failed'); errors++; } });
-
-  t0 = performance.now();
-  await page.goto(url + v.hash, { waitUntil: 'domcontentloaded' });
-  // Нова версія: чекаємо, поки шар будівель deck.gl скаже «усі тайли виду завантажені».
-  // Стара (без window.__kdt): поки тайли перестануть приходити (1,5 с тиші). Максимум 60 с.
-  const deadline = Date.now() + 60_000;
-  let quietSince = Date.now(), seen = 0, readyAt = null;
-  while (Date.now() < deadline) {
-    await page.waitForTimeout(200);
-    const state = await page.evaluate(() => {
-      const d = window.__kdt?.deck?.overlay?._deck;
-      if (!d) return null;
-      const l = d.layerManager?.getLayers().find((x) => x.id === 'buildings');
-      return l ? { loaded: l.isLoaded, tiles: l.state?.tileset?.selectedTiles?.length ?? 0 } : { loaded: false, tiles: 0 };
-    }).catch(() => null);
-    if (state?.loaded && state.tiles > 0) { readyAt = performance.now() - t0; break; }
-    const pending = [...reqs.values()].filter((s) => s === 'pending').length;
-    if (reqs.size !== seen || pending) { seen = reqs.size; quietSince = Date.now(); }
-    if (state === null && Date.now() - quietSince > 1500 && (count > 0 || performance.now() - t0 > 45_000)) break;
-  }
-  await page.waitForTimeout(300); // дочитати розміри відповідей
-  const loaded = { count, bytes, first, last: readyAt ?? last, errors }; // до обертання (воно довантажує нові тайли)
+  const cold = await measureLoad(page, () => page.goto(url + v.hash, { waitUntil: 'domcontentloaded' }));
   renderer ??= await page.evaluate(() => {
     const gl = document.createElement('canvas').getContext('webgl2');
     const ext = gl?.getExtension('WEBGL_debug_renderer_info');
@@ -96,12 +115,15 @@ for (const v of VIEWS) {
   mkdirSync('perf-out', { recursive: true });
   const shot = `perf-out/${VIEWS.indexOf(v) + 1}.png`;
   await page.screenshot({ path: shot });
+  let warm = null;
+  if (repeat) {
+    await page.goto('about:blank');
+    warm = await measureLoad(page, () => page.goto(url + v.hash, { waitUntil: 'domcontentloaded' }));
+  }
   results.push({
-    view: v.name, building_requests: loaded.count, failed: loaded.errors,
-    building_kb: Math.round(loaded.bytes / 1024),
-    first_tile_s: loaded.first != null ? +(loaded.first / 1000).toFixed(2) : null,
-    ready_s: loaded.last != null ? +(loaded.last / 1000).toFixed(2) : null,
-    fps_rotate: fps, rotate_extra_kb: Math.round((bytes - loaded.bytes) / 1024), screenshot: shot,
+    view: v.name, requests: cold.count, net_kb: cold.kb, first_s: s(cold.first), ready_s: s(cold.ready), fps,
+    ...(warm ? { repeat_ready_s: s(warm.ready), repeat_net_kb: warm.kb, repeat_from_cache: warm.cached } : {}),
+    screenshot: shot,
   });
   await ctx.close();
 }

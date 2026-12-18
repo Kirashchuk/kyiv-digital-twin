@@ -40,7 +40,8 @@ def test_tile_endpoint(client):
 def test_catalog_exposes_vector_tiles(client):
     b = next(layer for layer in client.get("/api/catalog").json()["layers"] if layer["id"] == "buildings")
     vt = b["vector_tiles"]
-    assert vt["url"].endswith("{z}/{x}/{y}.pbf") and vt["minzoom"] <= 12 and vt["maxzoom"] >= 15
+    assert vt["url"].endswith(".pmtiles") and vt["format"] == "pmtiles"
+    assert vt["minzoom"] <= 12 and vt["maxzoom"] >= 15
 
 
 def test_object_by_id_offline(client):
