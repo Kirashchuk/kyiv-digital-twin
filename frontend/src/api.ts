@@ -8,6 +8,7 @@ export const STATIC = import.meta.env.VITE_STATIC === '1';
 export interface LayerMeta {
   id: string; title: string; domain: string; connector: string; mode: string;
   tiled?: boolean; min_zoom?: number; refresh_s?: number;
+  vector_tiles?: { url: string; meta?: string; minzoom: number; maxzoom: number };
   style: Record<string, any>; source_name: string; source_url: string | null;
 }
 export interface Catalog { domains: { id: string; title: string }[]; layers: LayerMeta[] }
@@ -40,6 +41,8 @@ const serverApi = {
   layer: (id: string, bbox?: number[]) => req<LayerResult>(`/api/layers/${id}${bbox ? `?bbox=${bbox.join(',')}` : ''}`),
   tile: (id: string, z: number, x: number, y: number) => req<LayerResult>(`/api/tiles/${id}/${z}/${x}/${y}`),
   sources: () => req<any[]>('/api/sources/status'),
+  objectById: (layer: string, objectid: number) =>
+    req<{ mode_used: Mode; feature: any | null; error: string | null }>(`/api/objects/${layer}/${objectid}`),
   twinObject: (layer: string, properties: any, lon: number, lat: number) =>
     req<any>('/api/twin/object', { method: 'POST', body: JSON.stringify({ layer, properties, lon, lat }) }),
   solar: (body: any) => req<any>('/api/simulations/solar', { method: 'POST', body: JSON.stringify(body) }),

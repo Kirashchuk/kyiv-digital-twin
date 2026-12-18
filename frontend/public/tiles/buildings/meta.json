@@ -1,0 +1,75 @@
+{
+ "layer": "buildings",
+ "snapshot_at": "2026-12-18T15:53:58+00:00",
+ "count": 211403,
+ "minzoom": 12,
+ "maxzoom": 15,
+ "bounds": [
+  30.2394,
+  50.213,
+  30.8257,
+  50.5908
+ ],
+ "tile_size": 512,
+ "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0",
+ "lod": {
+  "12": {
+   "extent": 1024,
+   "simplify": 1.0,
+   "min_area_m2": 100.0,
+   "attrs": false
+  },
+  "13": {
+   "extent": 2048,
+   "simplify": 1.0,
+   "min_area_m2": 40.0,
+   "attrs": false
+  },
+  "14": {
+   "extent": 4096,
+   "simplify": 0.0,
+   "min_area_m2": 0.0,
+   "attrs": true
+  },
+  "15": {
+   "extent": 4096,
+   "simplify": 0.0,
+   "min_area_m2": 0.0,
+   "attrs": true
+  }
+ },
+ "zooms": {
+  "12": {
+   "tiles": 56,
+   "non_empty": 35,
+   "features": 83805,
+   "total_kb": 2678,
+   "max_tile_kb": 355,
+   "mean_tile_kb": 76.5
+  },
+  "13": {
+   "tiles": 196,
+   "non_empty": 104,
+   "features": 139566,
+   "total_kb": 4811,
+   "max_tile_kb": 195,
+   "mean_tile_kb": 46.3
+  },
+  "14": {
+   "tiles": 756,
+   "non_empty": 318,
+   "features": 211403,
+   "total_kb": 9908,
+   "max_tile_kb": 182,
+   "mean_tile_kb": 31.2
+  },
+  "15": {
+   "tiles": 2970,
+   "non_empty": 991,
+   "features": 211403,
+   "total_kb": 10034,
+   "max_tile_kb": 70,
+   "mean_tile_kb": 10.1
+  }
+ }
+}

@@ -1,0 +1,229 @@
+"""Векторні тайли (Mapbox Vector Tile) усіх будівель Києва для 3D-шару.
+
+1. Вивантажує всі будівлі з ГІС Києва (KYIV_API/Адреси_полі/0) сторінками по 2 000
+   у backend/data/buildings_raw.jsonl (повторний запуск бере файл, якщо він свіжий).
+2. Будує тайли z12–z15 у frontend/public/tiles/buildings/{z}/{x}/{y}.pbf:
+   * кожна будівля потрапляє цілою в тайл свого центроїда (без розрізів на межах);
+   * z12–13: спрощена геометрія, лише objectid і поверховість;
+   * z14–15: повна геометрія, поверховість і адреса;
+   * порожні тайли в межах Києва — файли нульового розміру (без 404 у браузері).
+3. Пише meta.json: дата знімка, кількість будівель, розміри тайлів.
+
+Запуск: .venv/Scripts/python -m tools.build_buildings [--refresh]
+Потрібно: pip install -r requirements-tools.txt
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+import mapbox_vector_tile
+import numpy as np
+import shapely
+from shapely.geometry import shape
+
+from app.config import BASE_DIR, settings
+
+URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/0/query"
+FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr"]
+PAGE = 2000
+RAW = BASE_DIR.parent / "data" / "buildings_raw.jsonl"
+OUT = BASE_DIR.parent.parent / "frontend" / "public" / "tiles" / "buildings"
+RAW_MAX_AGE_S = 7 * 24 * 3600
+# Рівні деталізації для тайла 512 px:
+#   extent   — сітка координат тайла (1024 на z12 ≈ 2 одиниці на піксель: дельти вміщаються в 1 байт);
+#   simplify — допуск спрощення в одиницях сітки; min_area_m2 — слід, менший за піксель, не показуємо;
+#   attrs    — чи писати адресу (для підказки при наведенні).
+LOD = {
+    12: dict(extent=1024, simplify=1.0, min_area_m2=100.0, attrs=False),
+    13: dict(extent=2048, simplify=1.0, min_area_m2=40.0, attrs=False),
+    14: dict(extent=4096, simplify=0.0, min_area_m2=0.0, attrs=True),
+    15: dict(extent=4096, simplify=0.0, min_area_m2=0.0, attrs=True),
+}
+
+
+# ------------------------------------------------------------------ вивантаження
+async def _page(client: httpx.AsyncClient, sem: asyncio.Semaphore, offset: int) -> list[dict]:
+    q = {
+        "where": "1=1", "outFields": ",".join(FIELDS), "orderByFields": "objectid", "outSR": 4326,
+        "geometryPrecision": 7, "f": "geojson", "resultOffset": offset, "resultRecordCount": PAGE,
+    }
+    async with sem:
+        for attempt in range(4):
+            try:
+                r = await client.get(URL, params=q)
+                r.raise_for_status()
+                payload = r.json()
+                if "error" in payload:
+                    raise RuntimeError(payload["error"])
+                return payload.get("features", [])
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 3:
+                    raise
+                print(f"  сторінка {offset}: {exc} — повтор", file=sys.stderr)
+                await asyncio.sleep(2 * (attempt + 1))
+    return []
+
+
+async def download() -> int:
+    async with httpx.AsyncClient(timeout=90) as client:
+        r = await client.get(URL, params={"where": "1=1", "returnCountOnly": "true", "f": "json"})
+        total = r.json()["count"]
+        print(f"У ГІС Києва {total} будівель, вивантажую сторінками по {PAGE}…")
+        sem = asyncio.Semaphore(6)
+        t = time.time()
+        pages = await asyncio.gather(*[_page(client, sem, off) for off in range(0, total, PAGE)])
+    RAW.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    seen: set[int] = set()
+    with RAW.open("w", encoding="utf-8") as fh:
+        for page in pages:
+            for f in page:
+                oid = (f.get("properties") or {}).get("objectid")
+                if not f.get("geometry") or oid in seen:
+                    continue
+                seen.add(oid)
+                fh.write(json.dumps(f, ensure_ascii=False) + "\n")
+                n += 1
+    print(f"Вивантажено {n} будівель за {time.time() - t:.0f} с → {RAW}")
+    return n
+
+
+# ------------------------------------------------------------------ тайли
+def _floors(v) -> int:
+    try:
+        return max(0, int(float(str(v).replace(",", "."))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _mercator(lon: np.ndarray, lat: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - np.arcsinh(np.tan(np.radians(lat))) / math.pi) / 2.0 * n
+    return x, y
+
+
+def _tile_range(z: int) -> tuple[range, range]:
+    minx, miny, maxx, maxy = settings.kyiv_bbox
+    n = 2**z
+    x0, y1 = _mercator(np.array([minx]), np.array([miny]), n)
+    x1, y0 = _mercator(np.array([maxx]), np.array([maxy]), n)
+    return range(int(x0[0]), int(x1[0]) + 1), range(int(y0[0]), int(y1[0]) + 1)
+
+
+def load_raw():
+    geoms, props = [], []
+    with RAW.open(encoding="utf-8") as fh:
+        for line in fh:
+            f = json.loads(line)
+            try:
+                g = shape(f["geometry"])
+            except Exception:  # noqa: BLE001
+                continue
+            if g.is_empty:
+                continue
+            p = f["properties"]
+            addr = " ".join(str(p[k]).strip() for k in ("street_type_text", "street_name", "num_addr") if p.get(k))
+            geoms.append(g)
+            props.append({"objectid": int(p["objectid"]), "floors": _floors(p.get("floors")), "addr": addr})
+    return np.array(geoms, dtype=object), props
+
+
+def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> dict:
+    cent = shapely.centroid(geoms)
+    lon, lat = shapely.get_x(cent), shapely.get_y(cent)
+    # площа сліду в м² (локальна рівнопроміжна апроксимація біля широти Києва)
+    k = math.cos(math.radians(50.45)) * (math.pi * 6371008.8 / 180) ** 2
+    area_m2 = shapely.area(geoms) * k
+    stats: dict = {}
+    for z in zooms:
+        lod = LOD[z]
+        extent = lod["extent"]
+        t = time.time()
+        n = 2**z
+        tx, ty = _mercator(lon, lat, n)
+        keep = area_m2 >= lod["min_area_m2"]
+        groups: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for i in np.nonzero(keep)[0]:
+            groups[(int(tx[i]), int(ty[i]))].append(int(i))
+        xr, yr = _tile_range(z)
+        zdir = OUT / str(z)
+        sizes = []
+        written = 0
+        for x in xr:
+            (zdir / str(x)).mkdir(parents=True, exist_ok=True)
+            for y in yr:
+                idx = groups.pop((x, y), [])
+                path = zdir / str(x) / f"{y}.pbf"
+                if not idx:
+                    path.write_bytes(b"")
+                    continue
+
+                def to_tile(coords: np.ndarray, x=x, y=y) -> np.ndarray:
+                    mx, my = _mercator(coords[:, 0], coords[:, 1], n)
+                    return np.column_stack(((mx - x) * extent, (my - y) * extent))
+
+                gs = shapely.transform(geoms[idx], to_tile)
+                if lod["simplify"]:
+                    gs = shapely.simplify(gs, lod["simplify"], preserve_topology=True)
+                gs = shapely.set_precision(gs, 1.0)
+                feats = []
+                for g, i in zip(gs, idx):
+                    if g is None or g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon"):
+                        continue
+                    p = props[i]
+                    fp = {"objectid": p["objectid"], "floors": p["floors"]}
+                    if lod["attrs"] and p["addr"]:
+                        fp["addr"] = p["addr"]
+                    feats.append({"geometry": g, "properties": fp})
+                data = mapbox_vector_tile.encode(
+                    [{"name": "buildings", "features": feats}],
+                    default_options={"extents": extent, "y_coord_down": True},
+                ) if feats else b""
+                path.write_bytes(data)
+                sizes.append(len(data))
+                written += len(feats)
+        if groups:
+            print(f"  z{z}: {sum(len(v) for v in groups.values())} будівель поза межами Києва пропущено")
+        stats[z] = {
+            "tiles": len(xr) * len(yr), "non_empty": len(sizes), "features": written,
+            "total_kb": round(sum(sizes) / 1024), "max_tile_kb": round(max(sizes) / 1024) if sizes else 0,
+            "mean_tile_kb": round(sum(sizes) / len(sizes) / 1024, 1) if sizes else 0,
+        }
+        print(f"  z{z}: {stats[z]} — {time.time() - t:.0f} с")
+    return stats
+
+
+def main() -> None:
+    refresh = "--refresh" in sys.argv
+    zooms = sorted(LOD)
+    if "--zooms" in sys.argv:  # перебудувати лише частину рівнів, напр. --zooms 12,13
+        zooms = [int(v) for v in sys.argv[sys.argv.index("--zooms") + 1].split(",")]
+    if refresh or not RAW.exists() or time.time() - RAW.stat().st_mtime > RAW_MAX_AGE_S:
+        asyncio.run(download())
+    snapshot_at = datetime.fromtimestamp(RAW.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    t = time.time()
+    geoms, props = load_raw()
+    print(f"Завантажено {len(props)} будівель з {RAW.name} за {time.time() - t:.0f} с; будую тайли z{zooms}…")
+    stats = build_tiles(geoms, props, zooms)
+    meta_path = OUT / "meta.json"
+    old = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    meta = {
+        "layer": "buildings", "snapshot_at": snapshot_at, "count": len(props),
+        "minzoom": min(LOD), "maxzoom": max(LOD), "bounds": list(settings.kyiv_bbox), "tile_size": 512,
+        "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
+        "zooms": {**old.get("zooms", {}), **{str(z): v for z, v in stats.items()}},
+    }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"Готово → {OUT}")
+
+
+if __name__ == "__main__":
+    main()

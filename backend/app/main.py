@@ -76,6 +76,25 @@ async def layer_tile(layer_id: str, z: int, x: int, y: int):
     return res.to_dict()
 
 
+@app.get("/api/objects/{layer_id}/{objectid}")
+async def object_by_id(layer_id: str, objectid: int):
+    """Повний запис об'єкта ГІС за objectid: векторні тайли несуть лише геометрію й поверховість."""
+    try:
+        layer = get_layer(layer_id)
+    except KeyError as exc:
+        raise HTTPException(404, f"layer {layer_id} not found") from exc
+    conn = connector_for(layer_id)
+    if layer.get("connector") != "arcgis" or not hasattr(conn, "fetch_by_id"):
+        raise HTTPException(400, "object lookup is supported for ArcGIS layers only")
+    if settings.force_stub:
+        return {"layer_id": layer_id, "mode_used": "stub", "feature": None, "error": None}
+    try:
+        feature = await conn.fetch_by_id(objectid)
+    except Exception as exc:  # noqa: BLE001 — будь-який збій джерела
+        return {"layer_id": layer_id, "mode_used": "fallback", "feature": None, "error": str(exc)}
+    return {"layer_id": layer_id, "mode_used": "live", "feature": feature, "error": None}
+
+
 @app.get("/api/sources/status")
 async def sources_status():
     """Стан усіх джерел: live / fallback / stub. Для легких шарів робить реальний запит."""

@@ -25,9 +25,10 @@ async function boot() {
     toast(STATIC ? 'Не вдалося завантажити каталог шарів.' : 'API-шлюз недоступний. Запустіть backend (див. README).', 10000);
     return;
   }
+  void loadVectorTileMeta();
   const map = await createMap();
   const deck = new DeckController(map, (layerId, info) => showObject(layerId, info));
-  if (import.meta.env.DEV) (window as any).__kdt = { map, deck };
+  (window as any).__kdt = { map, deck }; // для вимірювань (tools/perf.mjs) і налагодження
 
   const load = async (id: string) => {
     const meta = state.catalog!.layers.find((l) => l.id === id);
@@ -58,6 +59,20 @@ async function boot() {
     .filter((l) => always.includes(l.id) || state.enabled.has(l.id))
     .map((l) => (l.id === 'proposals' ? reloadProposals() : load(l.id))));
   deck.startRefresh(load);
+}
+
+/** Паспорт знімка векторних тайлів (дата, кількість) — для панелі шарів і «Джерел даних». */
+async function loadVectorTileMeta() {
+  for (const l of state.catalog?.layers ?? []) {
+    if (!l.vector_tiles?.meta) continue;
+    try {
+      const m = await (await fetch(`${import.meta.env.BASE_URL}${l.vector_tiles.meta}`)).json();
+      state.results.set(l.id, {
+        layer_id: l.id, mode_used: 'snapshot', synthetic: false, source_name: `${l.source_name} — знімок ${String(m.snapshot_at).slice(0, 10)}`,
+        source_url: l.source_url, fetched_at: m.snapshot_at, feature_count: m.count, error: null, data: null,
+      });
+    } catch { /* немає паспорта — лишається позначка TILED */ }
+  }
 }
 
 function initTabs() {

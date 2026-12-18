@@ -1,0 +1,4 @@
+# Інструменти підготовки даних (не потрібні для роботи API-шлюзу)
+-r requirements.txt
+shapely==2.2.0
+mapbox-vector-tile==2.3.0

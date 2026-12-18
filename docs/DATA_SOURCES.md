@@ -7,7 +7,7 @@
 | Шар | Джерело | Обсяг на 18.12.2026 | Примітка |
 |---|---|---|---|
 | Райони | ГІС Києва `KYIV_API/Адреси_полі/FeatureServer/1` | 11 полігонів | |
-| Будівлі (3D) | ГІС Києва `KYIV_API/Адреси_полі/FeatureServer/0` | ~211,4 тис. полігонів | поле `floors` → висота (3 м/поверх — припущення); коди `buildst`, `buildmater`, `buildclass` потребують довідника ГІС |
+| Будівлі (3D) | ГІС Києва `KYIV_API/Адреси_полі/FeatureServer/0` | 211 403 полігони | 3D-шар — знімок у векторних тайлах z12–15 (`tools/build_buildings.py`, дата в `tiles/buildings/meta.json`); картка будівлі бере повний запис наживо за `objectid`. Поле `floors` → висота (3 м/поверх — припущення); коди `buildst`, `buildmater`, `buildclass` потребують довідника ГІС |
 | Укриття | `KYIV_API/stiykist/FeatureServer/0` | 4 775 | тип, вид, утримувач, доступність для МГН, режим |
 | Бювети | `KYIV_API/stiykist/FeatureServer/1` | 181 | |
 | Пункти обігріву (незламності) | `KYIV_API/stiykist/FeatureServer/2` | 1 226 | |

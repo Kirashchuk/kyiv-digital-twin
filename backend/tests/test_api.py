@@ -37,6 +37,19 @@ def test_tile_endpoint(client):
     assert r["data"]["features"]
 
 
+def test_catalog_exposes_vector_tiles(client):
+    b = next(layer for layer in client.get("/api/catalog").json()["layers"] if layer["id"] == "buildings")
+    vt = b["vector_tiles"]
+    assert vt["url"].endswith("{z}/{x}/{y}.pbf") and vt["minzoom"] <= 12 and vt["maxzoom"] >= 15
+
+
+def test_object_by_id_offline(client):
+    r = client.get("/api/objects/buildings/123").json()
+    assert r["mode_used"] == "stub" and r["feature"] is None
+    assert client.get("/api/objects/nope/1").status_code == 404
+    assert client.get("/api/objects/playgrounds/1").status_code == 400
+
+
 def test_twin_object_has_four_dimensions(client):
     r = client.post("/api/twin/object", json={"layer": "buildings", "properties": {"objectid": 1, "floors": "9"},
                                               "lon": 30.52, "lat": 50.45}).json()

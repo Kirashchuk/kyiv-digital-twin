@@ -72,6 +72,29 @@ class ArcGISConnector(Connector):
             offset += len(batch)
         return features[:max_features]
 
+    async def fetch_by_id(self, objectid: int) -> dict | None:
+        """Повний запис одного об'єкта (атрибути на вимогу для легких векторних тайлів)."""
+        key = f"arcgis:{self.layer['id']}:oid:{objectid}"
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        out_fields = self.params.get("out_fields")
+        q = {"where": f"objectid={int(objectid)}", "outFields": ",".join(out_fields) if out_fields else "*",
+             "outSR": 4326, "geometryPrecision": 7, "f": "geojson"}
+        async with httpx.AsyncClient(timeout=settings.http_timeout_s) as client:
+            r = await client.get(self._url(self._layer_ids()[0]), params=q)
+            r.raise_for_status()
+            payload = r.json()
+        if "error" in payload:
+            raise ConnectorError(f"ArcGIS error: {payload['error']}")
+        feats = payload.get("features") or []
+        if not feats:
+            return None
+        f = feats[0]
+        f.setdefault("properties", {})["_layer"] = self.layer["id"]
+        cache.set(key, f, settings.cache_ttl_s)
+        return f
+
     async def fetch_live(self, ctx: FetchContext) -> dict:
         bbox = tile_to_bbox(*ctx.tile) if ctx.tile else ctx.bbox
         key = f"arcgis:{self.layer['id']}:{ctx.tile or bbox}"

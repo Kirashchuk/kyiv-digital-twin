@@ -30,12 +30,21 @@ function centroid(geom: any): [number, number] {
 
 export async function showObject(layerId: string, info: PickingInfo) {
   const tab = document.getElementById('tab-object')!;
-  const f: any = info.object;
-  const props = f.properties ?? f;
-  const geom = f.geometry ?? { type: 'Point', coordinates: info.coordinate };
-  const [lon, lat] = centroid(geom);
+  let f: any = info.object;
+  let props = f.properties ?? f;
+  // Векторні тайли будівель легкі (геометрія в координатах тайла, лише поверховість і адреса):
+  // повний запис і точна геометрія — на вимогу з ГІС Києва за objectid.
+  let geom = layerId === 'buildings' ? null : f.geometry;
   document.querySelector<HTMLButtonElement>('[data-tab=object]')!.click();
   tab.innerHTML = '<p class="hint">Збираю дані з джерел…</p>';
+  if (layerId === 'buildings' && props.objectid != null) {
+    try {
+      const r = await api.objectById('buildings', props.objectid);
+      if (r.feature) { f = r.feature; props = { ...r.feature.properties }; geom = r.feature.geometry; }
+    } catch { /* лишаємо дані тайла */ }
+  }
+  geom ??= { type: 'Point', coordinates: (info.coordinate ?? []).slice(0, 2) };
+  const [lon, lat] = centroid(geom);
   try {
     const o = await api.twinObject(layerId, props, lon, lat);
     state.selected = { layerId, feature: f, twin: o };

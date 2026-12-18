@@ -1,10 +1,15 @@
 // Аналітичні шари deck.gl поверх MapLibre: семантичні 3D-будівлі, тіні від сонця, точки, лінії, сітки.
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { AmbientLight, LightingEffect, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
+import { AmbientLight, DirectionalLight, LightingEffect, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer } from '@deck.gl/geo-layers';
+import { load } from '@loaders.gl/core';
+import { binaryToGeojson } from '@loaders.gl/gis';
+import { MVTLoader } from '@loaders.gl/mvt';
+// Воркер розбору MVT — власний файл збірки, а не CDN: працює і офлайн, і на GitHub Pages.
+import mvtWorkerUrl from '@loaders.gl/mvt/mvt-worker.js?url';
 import type * as maplibregl from 'maplibre-gl';
-import { api, type LayerMeta } from './api';
+import type { LayerMeta } from './api';
 import { state, toast } from './state';
 
 type RGBA = [number, number, number, number];
@@ -34,6 +39,8 @@ function floorsColor(f: number): RGBA {
   if (f >= 6) return [148, 163, 184, 225];
   return [100, 116, 139, 220];
 }
+/** Межі Києва (WGS84): тайли будівель поза ними не запитуються. */
+const KYIV_EXTENT = [30.2394, 50.213, 30.8257, 50.5908];
 const congestion = (c: number): RGBA => (c > 0.7 ? hex('#ef4444') : c > 0.4 ? hex('#f59e0b') : hex('#22c55e'));
 
 function kyivOffsetMinutes(d: Date): number {
@@ -46,6 +53,19 @@ export function sunTimestamp(minutes: number): number {
   const now = new Date();
   const midnightUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   return midnightUtc + (minutes - kyivOffsetMinutes(now)) * 60_000;
+}
+
+/** Тайли з бінарними даними: вибір повертає індекс, тож відновлюємо GeoJSON-об'єкт для підказки й картки. */
+class BinaryTileLayer extends TileLayer<any> {
+  static layerName = 'BinaryTileLayer';
+  getPickingInfo(params: any) {
+    const info: any = super.getPickingInfo(params);
+    const data = params.sourceLayer?.props?.data;
+    if (!info.object && info.index >= 0 && data?.polygons) {
+      info.object = binaryToGeojson(data, { globalFeatureId: info.index });
+    }
+    return info;
+  }
 }
 
 export class DeckController {
@@ -72,7 +92,7 @@ export class DeckController {
     const p: any = (info.object as any)?.properties ?? info.object;
     if (!p) return null;
     const id = info.layer?.id.split('-')[0];
-    const title = p.name ?? p.name_po ?? p.address ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
+    const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
     const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.shelter_distance_m != null ? ` · до укриття ${Math.round(p.shelter_distance_m)} м` : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
       : id === 'traffic' ? `завантаженість ${Math.round((p.congestion ?? 0) * 100)}%`
@@ -86,7 +106,9 @@ export class DeckController {
     const day = h > 7 && h < 16.5 ? 1 : h > 6 && h < 18 ? 0.5 : 0.05;
     const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: [255, 236, 200], intensity: 1.1 * day, _shadow: state.shadows && day > 0.1 });
     const ambient = new AmbientLight({ color: [170, 190, 230], intensity: 0.45 + 0.25 * (1 - day) });
-    const effect = new LightingEffect({ ambient, sun });
+    // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
+    const night = new DirectionalLight({ color: [150, 170, 220], intensity: 1.4 * (1 - day), direction: [-1, -2, -3] });
+    const effect = new LightingEffect({ ambient, sun, night });
     (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
     return effect;
   }
@@ -154,27 +176,41 @@ export class DeckController {
     }
   }
 
+  /**
+   * Усі 211 тис. будівель — готові векторні тайли (MVT, z12–15, tools/build_buildings.py).
+   * Кожна будівля лежить цілою в тайлі свого центроїда, тож тайли не обрізаються (на відміну від MVTLayer
+   * з ClipExtension), а розбір у воркері одразу дає бінарні дані в WGS84: висота в метрах, вибір — у градусах.
+   * Тайл 512 px: на загальному виді міста це ~20 файлів, у центрі на z14 — ~12. Атрибути картки — на вимогу.
+   */
   private buildingsLayer(meta: LayerMeta) {
-    return new TileLayer({
+    const vt = meta.vector_tiles ?? { url: 'tiles/buildings/{z}/{x}/{y}.pbf', minzoom: 12, maxzoom: 15 };
+    const mpf = meta.style.meters_per_floor ?? 3;
+    const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
+    return new BinaryTileLayer({
       id: 'buildings',
+      data: `${import.meta.env.BASE_URL}${vt.url}`,
+      minZoom: vt.minzoom,
+      maxZoom: vt.maxzoom,
+      extent: KYIV_EXTENT,
+      tileSize: 512,
+      maxCacheByteSize: 96 * 1024 * 1024,
       pickable: true,
       autoHighlight: true,
       highlightColor: [56, 189, 248, 200],
-      minZoom: meta.min_zoom ?? 14,
-      maxZoom: meta.min_zoom ?? 14,
-      tileSize: 256,
-      maxCacheSize: 120,
-      getTileData: async ({ index }: any) => {
-        const r = await api.tile('buildings', index.z, index.x, index.y);
-        state.results.set('buildings', r);
-        return r.data;
-      },
-      updateTriggers: { renderSubLayers: [state.buildingColor] },
+      getTileData: ({ url, index, signal }: any) => url ? load(url, MVTLoader, {
+        mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
+        fetch: { signal },
+      } as any) : null,
+      onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       renderSubLayers: (props: any) => new GeoJsonLayer({
-        ...props, id: `${props.id}-geo`, extruded: true, wireframe: false, pickable: true, filled: true,
-        getElevation: (f: any) => (parseFloat(f.properties.floors) || 1) * (meta.style.meters_per_floor ?? 3),
-        getFillColor: (f: any) => floorsColor(parseFloat(f.properties.floors) || 1),
-        material: { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] },
+        ...props,
+        id: `${props.id}-geo`,
+        extruded: true, filled: true, stroked: false, wireframe: false,
+        // MVT у WGS84: зовнішні кільця проти годинникової стрілки — інакше нормалі стін інвертовані й стіни темні
+        _windingOrder: 'CCW',
+        getElevation: (f: any) => (f.properties.floors || 1) * mpf,
+        getFillColor: (f: any) => floorsColor(f.properties.floors || 1),
+        material,
       }),
     } as any);
   }

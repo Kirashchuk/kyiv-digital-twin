@@ -208,7 +208,7 @@ async function twinObject(layer: string, props: any, lon: number, lat: number) {
   const synthetic = !!props._synthetic;
   const prov = { source: layer, mode: synthetic ? 'stub' : 'live', synthetic };
   const label = layer === 'buildings'
-    ? [props.street_type_text, props.street_name, props.num_addr].filter(Boolean).join(' ') || `Будівля #${props.objectid}`
+    ? [props.street_type_text, props.street_name, props.num_addr].filter(Boolean).join(' ') || props.addr || `Будівля #${props.objectid}`
     : String(props.name ?? props.name_po ?? props.address ?? props.title ?? props.id_object ?? `${CLASS[layer] ?? layer} #${props.objectid ?? '?'}`);
   const o: any = { key, layer, object_class: CLASS[layer] ?? layer, label, lon, lat, provenance: prov, state: [], relations: [], restrictions: [],
     attributes: Object.fromEntries(Object.entries(props).filter(([k]) => !k.startsWith('_'))) };
@@ -296,6 +296,25 @@ export const staticApi = {
       const r = await fetchLayer(l.id);
       return { layer_id: l.id, title: l.title, mode_used: r.mode_used, synthetic: r.synthetic, error: r.error, source_name: r.source_name, source_url: r.source_url };
     }));
+  },
+  objectById: async (layer: string, objectid: number) => {
+    const meta = await layerMeta(layer);
+    if (meta.connector !== 'arcgis') throw new Error('400: object lookup is supported for ArcGIS layers only');
+    const p = meta.params;
+    const q = new URLSearchParams({ where: `objectid=${Math.trunc(objectid)}`, outFields: (p.out_fields ?? ['*']).join(','),
+      outSR: '4326', geometryPrecision: '7', f: 'geojson' });
+    try {
+      const r = await fetch(`${ARCGIS}/${encodeURIComponent(p.service)}/FeatureServer/${p.layers?.[0] ?? p.layer}/query?${q}`,
+        { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`ArcGIS HTTP ${r.status}`);
+      const j = await r.json();
+      if (j.error) throw new Error(`ArcGIS: ${JSON.stringify(j.error)}`);
+      const f = j.features?.[0] ?? null;
+      if (f) f.properties = { ...(f.properties ?? {}), _layer: layer };
+      return { mode_used: 'live' as const, feature: f, error: null };
+    } catch (e: any) {
+      return { mode_used: 'fallback' as const, feature: null, error: String(e?.message ?? e) };
+    }
   },
   twinObject,
   solar: async (b: any) => solar(b),

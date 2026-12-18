@@ -33,7 +33,7 @@ async def _index(layer_id: str) -> tuple[PointIndex, Provenance]:
 def _label(layer: str, p: dict[str, Any]) -> str:
     if layer == "buildings":
         street = " ".join(x for x in (p.get("street_type_text"), p.get("street_name"), p.get("num_addr")) if x)
-        return street or f"Будівля #{p.get('objectid')}"
+        return street or p.get("addr") or f"Будівля #{p.get('objectid')}"
     for k in ("name", "name_po", "address", "title", "id_object"):
         if p.get(k):
             return str(p[k])
