@@ -1,0 +1,271 @@
+# Каталог шарів цифрового двійника Києва.
+#
+# Кожен шар має `connector` (як отримати дані) і `mode`:
+#   live  — лише реальне джерело; при збої повертає помилку
+#   auto  — реальне джерело, а при збої заглушка (позначається як fallback)
+#   stub  — лише синтетична заглушка (джерело ще недоступне: внутрішні API КМДА)
+#
+# Додати новий шар з ГІС Києва (ArcGIS Enterprise, KYIV_API) можна без коду:
+# скопіюйте блок типу `arcgis` і вкажіть service/layer.
+# Перелік сервісів: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API?f=json
+
+domains:
+  - id: base
+    title: Базова модель міста
+  - id: resilience
+    title: Стійкість і безпека
+  - id: transport
+    title: Транспорт і мобільність
+  - id: property
+    title: Комунальне майно
+  - id: utilities
+    title: Інженерні мережі, ЖКГ і благоустрій
+  - id: environment
+    title: Довкілля
+  - id: participation
+    title: Участь мешканців
+
+layers:
+  # ---------- Базова модель (реальні дані ГІС Києва) ----------
+  - id: districts
+    title: Адміністративні райони
+    domain: base
+    connector: arcgis
+    mode: auto
+    params:
+      service: Адреси_полі
+      layer: 1
+      max_features: 50
+    style: { kind: polygon, color: "#7dd3fc", opacity: 0.08 }
+    source_name: ГІС Києва, KYIV_API/Адреси_полі (Райони)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Адреси_полі/FeatureServer/1
+
+  - id: buildings
+    title: Будівлі (семантична 3D-модель)
+    domain: base
+    connector: arcgis
+    mode: auto
+    tiled: true          # завантажується тайлами z14 за охопленням екрана
+    min_zoom: 14
+    params:
+      service: Адреси_полі
+      layer: 0
+      out_fields: [objectid, floors, buildst, buildmater, buildclass, buildchar, street_type_text, street_name, num_addr, district, groupname]
+    style: { kind: extrusion, color: "#94a3b8", height_field: floors, meters_per_floor: 3.0 }
+    source_name: ГІС Києва, KYIV_API/Адреси_полі (Будівлі), ~211 тис. об'єктів
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Адреси_полі/FeatureServer/0
+
+  # ---------- Стійкість ----------
+  - id: shelters
+    title: Укриття (захисні споруди)
+    domain: resilience
+    connector: arcgis
+    mode: auto
+    params:
+      service: stiykist
+      layer: 0
+      out_fields: [objectid, district, address, type, kind, type_building, owner, type_ownership, invalid, working_time, actual]
+    style: { kind: point, color: "#ef4444", radius: 4 }
+    source_name: ГІС Києва, KYIV_API/stiykist (Укриття)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/0
+
+  - id: heating_points
+    title: Пункти обігріву (незламності)
+    domain: resilience
+    connector: arcgis
+    mode: auto
+    params:
+      service: stiykist
+      layer: 2
+      out_fields: [objectid, name_po, type_po, district, address, working_time, generator, heater, water, internet, first_aid, availability, actual]
+    style: { kind: point, color: "#f59e0b", radius: 5 }
+    source_name: ГІС Києва, KYIV_API/stiykist (Пункти обігріву)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/2
+
+  - id: pump_rooms
+    title: Бювети
+    domain: resilience
+    connector: arcgis
+    mode: auto
+    params:
+      service: stiykist
+      layer: 1
+      out_fields: [objectid, district, address, organizationname, welldepth, generator, wateranalysis, actual_buv]
+    style: { kind: point, color: "#0ea5e9", radius: 5 }
+    source_name: ГІС Києва, KYIV_API/stiykist (Бювети)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/1
+
+  - id: air_alert
+    title: Стан повітряної тривоги
+    domain: resilience
+    connector: stub
+    mode: stub
+    params: { generator: air_alert }
+    style: { kind: status }
+    source_name: Портал даних Києва, airAlertState (потрібна реєстрація) — поки заглушка
+    source_url: https://data.kyivcity.gov.ua/dataset/statystyka-povitrianykh-tryvoh-u-misti-kyievi
+
+  # ---------- Транспорт ----------
+  - id: metro_lines
+    title: Метрополітен (лінії)
+    domain: transport
+    connector: arcgis
+    mode: auto
+    params: { service: transport_public, layer: 5 }
+    style: { kind: line, color_field: num_route, width: 4 }
+    source_name: ГІС Києва, KYIV_API/transport_public
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/5
+
+  - id: metro_stations
+    title: Станції метро
+    domain: transport
+    connector: arcgis
+    mode: auto
+    params: { service: transport_public, layer: 4, out_fields: [objectid, name, name_eng, line] }
+    style: { kind: point, color: "#e11d48", radius: 6 }
+    source_name: ГІС Києва, KYIV_API/transport_public
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/4
+
+  - id: stops
+    title: Зупинки наземного транспорту
+    domain: transport
+    connector: arcgis
+    mode: auto
+    params: { service: transport_public, layer: 0 }
+    style: { kind: point, color: "#a3e635", radius: 2 }
+    source_name: ГІС Києва, KYIV_API/transport_public (Зупинки)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/0
+
+  - id: vehicles
+    title: Транспорт у реальному часі
+    domain: transport
+    connector: realtime_vehicles
+    mode: auto
+    refresh_s: 15
+    params:
+      # Джерело з паспорта набору «Дані про місцезнаходження ... транспорту» (HTTP, IP-адреса)
+      url: http://193.23.225.214:732/api/realtime
+    style: { kind: vehicles }
+    source_name: Портал даних Києва, vehiclePosition (GTFS-RT у JSON)
+    source_url: https://data.kyivcity.gov.ua/dataset/dani-pro-mistseznakhodzhennia-miskoho-elektrychnoho-ta-pasazhyrskoho-avtomobilnoho-tra-dep-transport
+
+  - id: traffic
+    title: Завантаженість доріг (датчики)
+    domain: transport
+    connector: stub
+    mode: stub
+    params: { generator: traffic }
+    style: { kind: line, color_field: congestion, width: 3 }
+    source_name: Ситуаційний центр / АСУДР — внутрішній API, поки заглушка
+    source_url: null
+
+  # ---------- Комунальне майно ----------
+  - id: property_lease
+    title: Об'єкти оренди (Prozorro.Продажі)
+    domain: property
+    connector: arcgis
+    mode: auto
+    params: { service: Prozorro_public, layers: [0, 1, 2], out_fields: [objectid, id_object, district, address, type_object, status_object, square, energy_max] }
+    style: { kind: point, color_field: status_object, radius: 5 }
+    source_name: ГІС Києва, KYIV_API/Prozorro_public
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Prozorro_public/FeatureServer
+
+  - id: mayno_registry
+    title: Реєстр майна (ІАС «Майно»)
+    domain: property
+    connector: stub
+    mode: stub
+    params: { generator: mayno }
+    style: { kind: attribute }   # збагачує картку будівлі, окремо не малюється
+    source_name: ІАС «Майно» КМДА — внутрішній API, поки заглушка
+    source_url: null
+
+  # ---------- ЖКГ ----------
+  - id: heating_status
+    title: Теплопостачання (стан по будинках)
+    domain: utilities
+    connector: stub
+    mode: stub
+    params: { generator: heating }
+    style: { kind: attribute }
+    source_name: Київтеплоенерго — внутрішній API, поки заглушка
+    source_url: null
+
+  - id: playgrounds
+    title: Дитячі та спортивні майданчики
+    domain: utilities
+    connector: portal_file
+    mode: auto
+    params:
+      url: https://data.kyivcity.gov.ua/dataset/36d18c6b-e6ac-48a5-a77a-fd7e265fb971/resource/d101d965-b128-4b54-8a01-fc59f9d2002a/download/playgrounds.csv
+      format: csv
+      lat_field: lat
+      lon_field: lon
+      fields: [uid, type, addressPostDistrict, addressThoroughfare, addressLocatorDesignator, addressDescription, balanceHolderName, area, startDate, inventoryDate, elements]
+    style: { kind: point, color: "#34d399", radius: 3 }
+    source_name: Портал даних Києва, «Дані про дитячі, спортивні та інші майданчики…» (playgrounds.csv)
+    source_url: https://data.kyivcity.gov.ua/dashboard/dytiachi-i-sportyvni-maidanchyky
+
+  - id: water_outages
+    title: Відключення водопостачання
+    domain: utilities
+    connector: stub
+    mode: stub
+    params: { generator: water_outages }
+    style: { kind: polygon, color: "#38bdf8", opacity: 0.35 }
+    source_name: Київводоканал — внутрішній API, поки заглушка
+    source_url: null
+
+  - id: power_outages
+    title: Відключення електроенергії (черги)
+    domain: utilities
+    connector: stub
+    mode: stub
+    params: { generator: power_outages }
+    style: { kind: polygon, color: "#facc15", opacity: 0.3 }
+    source_name: ДТЕК Київські електромережі / YASNO — поки заглушка
+    source_url: null
+
+  # ---------- Довкілля ----------
+  - id: weather
+    title: Погода (поточна)
+    domain: environment
+    connector: openmeteo
+    mode: auto
+    refresh_s: 900
+    params: { kind: weather }
+    style: { kind: status }
+    source_name: Open-Meteo Forecast API
+    source_url: https://open-meteo.com/en/docs
+
+  - id: air_quality
+    title: Якість повітря (сітка моделі)
+    domain: environment
+    connector: openmeteo
+    mode: auto
+    refresh_s: 1800
+    params: { kind: air_quality }
+    style: { kind: grid, value_field: european_aqi }
+    source_name: Open-Meteo Air Quality API (CAMS Europe)
+    source_url: https://open-meteo.com/en/docs/air-quality-api
+
+  # ---------- Участь ----------
+  - id: proposals
+    title: Пропозиції мешканців
+    domain: participation
+    connector: participation
+    mode: live
+    params: {}
+    style: { kind: point, color: "#c084fc", radius: 7 }
+    source_name: Модуль участі платформи (SQLite)
+    source_url: null
+
+  - id: open_data_catalog
+    title: Каталог відкритих даних Києва
+    domain: participation
+    connector: ckan
+    mode: auto
+    params: { rows: 200 }
+    style: { kind: catalog }
+    source_name: Портал даних Києва (CKAN-сумісний API)
+    source_url: https://data.kyivcity.gov.ua/api/action/package_search

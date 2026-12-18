@@ -1,0 +1,23 @@
+# Локальний запуск усієї платформи: docker compose up --build → http://localhost:8080
+services:
+  api:
+    build: ./backend
+    environment:
+      KDT_SESSION_SECRET: ${KDT_SESSION_SECRET:-change-me-in-production}
+      KDT_DEV_ALLOW_OFFICIAL: "1"          # у продуктиві вимкнути: роль посадовця лише через SSO міста
+      # KDT_KD_ISSUER / KDT_KD_CLIENT_ID — після отримання доступу до «Київ Цифровий»
+      # KDT_FORCE_STUB: "1"                # офлайн-демо без зовнішніх API
+    volumes: ["twin-data:/srv/data"]
+    ports: ["8000:8000"]
+  web:
+    build: ./frontend
+    depends_on: [api]
+    ports: ["8080:80"]
+
+  # Фаза 2 (закоментовано): власне сховище та векторні тайли
+  # db:
+  #   image: postgis/postgis:17-3.5
+  # tiles:
+  #   image: ghcr.io/maplibre/martin
+volumes:
+  twin-data:

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Цифровий двійник Києва</title>
+</head>
+<body>
+  <div id="map"></div>
+
+  <header id="topbar">
+    <div class="brand"><span class="dot"></span>Цифровий двійник Києва <span class="ver">каркас 0.1</span></div>
+    <div id="weather" class="chip">погода…</div>
+    <div id="air-alert" class="chip">тривога…</div>
+    <div class="sun">
+      <label for="sun-time">Сонце / тіні</label>
+      <input id="sun-time" type="range" min="0" max="1439" step="10" />
+      <span id="sun-label"></span>
+    </div>
+    <button id="btn-shadows" class="ghost" title="Тіні від будівель для обраного часу">Тіні</button>
+    <button id="btn-terrain" class="ghost" title="Рельєф">Рельєф</button>
+    <button id="btn-sources" class="ghost">Джерела даних</button>
+    <div id="auth-box"></div>
+  </header>
+
+  <aside id="left">
+    <section>
+      <h2>Шари</h2>
+      <div id="layers"></div>
+    </section>
+  </aside>
+
+  <aside id="right">
+    <div class="tabs">
+      <button data-tab="object" class="active">Об'єкт</button>
+      <button data-tab="scenarios">Сценарії</button>
+      <button data-tab="participation">Участь</button>
+    </div>
+    <section id="tab-object" class="tab active">
+      <p class="hint">Клацніть на будівлю, укриття, станцію чи інший об'єкт, щоб побачити його стан, зв'язки та обмеження.</p>
+    </section>
+    <section id="tab-scenarios" class="tab"></section>
+    <section id="tab-participation" class="tab"></section>
+  </aside>
+
+  <div id="legend"></div>
+  <div id="toast"></div>
+  <dialog id="sources-dialog"><div id="sources-body"></div><form method="dialog"><button>Закрити</button></form></dialog>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+"""Офлайн-тести (усі джерела — заглушки). Живі тести: KDT_LIVE_TESTS=1 pytest -k live."""
+import os
+
+os.environ.setdefault("KDT_FORCE_STUB", "1")
+
+import pytest
+from fastapi.testclient import TestClient
+
+LIVE = os.getenv("KDT_LIVE_TESTS") == "1"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config.settings, "db_path", tmp_path / "t.sqlite", raising=False)
+    from app.main import app
+    return TestClient(app)
+
+
+def test_catalog(client):
+    r = client.get("/api/catalog").json()
+    ids = {layer["id"] for layer in r["layers"]}
+    assert {"buildings", "shelters", "vehicles", "proposals"} <= ids
+    assert all("params" not in layer for layer in r["layers"])
+
+
+def test_stub_layers_are_marked_synthetic(client):
+    for lid in ("shelters", "traffic", "power_outages", "vehicles"):
+        r = client.get(f"/api/layers/{lid}").json()
+        assert r["synthetic"] is True and r["mode_used"] == "stub"
+        assert r["data"]["features"]
+
+
+def test_tile_endpoint(client):
+    assert client.get("/api/tiles/buildings/12/2393/1383").json()["mode_used"] == "skipped"
+    r = client.get("/api/tiles/buildings/15/19148/11067").json()
+    assert r["data"]["features"]
+
+
+def test_twin_object_has_four_dimensions(client):
+    r = client.post("/api/twin/object", json={"layer": "buildings", "properties": {"objectid": 1, "floors": "9"},
+                                              "lon": 30.52, "lat": 50.45}).json()
+    assert r["object_class"] == "Будівля"
+    assert r["relations"] and r["state"]
+    assert any(rel["kind"] == "nearest_shelter" for rel in r["relations"])
+
+
+def test_solar():
+    from app.simulations.solar import SolarParams, solar_potential
+    sq = {"type": "Polygon", "coordinates": [[[30.5, 50.45], [30.5014, 50.45], [30.5014, 50.4509], [30.5, 50.4509], [30.5, 50.45]]]}
+    out = solar_potential(SolarParams(geometry=sq))
+    assert 9000 < out["roof_area_m2"] < 11000  # ~100 x 100 м
+    assert out["annual_kwh_estimate"] > 0
+
+
+def test_shelter_coverage(client):
+    r = client.get("/api/simulations/shelter-coverage", params={"bbox": "30.50,50.44,30.53,50.46"}).json()
+    assert r["buildings"] > 0 and 0 <= r["uncovered_share"] <= 1
+    assert client.get("/api/simulations/shelter-coverage", params={"bbox": "30.2,50.2,30.8,50.6"}).status_code == 400
+
+
+def _login(client, alias, role="resident"):
+    t = client.post("/api/auth/dev/login", json={"alias": alias, "role": role}).json()["token"]
+    return {"Authorization": f"Bearer {t}"}
+
+
+def test_participation_flow(client):
+    body = {"title": "Укриття біля школи", "body": "Пропоную облаштувати укриття.",
+            "category": "безпека", "lon": 30.52, "lat": 50.45}
+    assert client.post("/api/proposals", json=body).status_code == 401
+    res = _login(client, "Мешканка")
+    p = client.post("/api/proposals", headers=res, json={"title": "Укриття біля школи", "body": "Пропоную облаштувати укриття.",
+                                            "category": "безпека", "lon": 30.52, "lat": 50.45}).json()
+    assert p["status"] == "подано" and len(p["history"]) == 1 and p["author_alias"] == "Мешканка"
+    assert "author_uid" not in p
+    assert client.post(f"/api/proposals/{p['id']}/vote", headers=res).json()["votes"] == 1
+    assert client.post(f"/api/proposals/{p['id']}/vote", headers=res).json()["votes"] == 1  # один голос
+    assert client.post(f"/api/proposals/{p['id']}/decision", headers=res, json={"status": "враховано", "actor": "x" * 3,
+                       "justification": "Достатньо обґрунтовано."}).status_code == 403
+    off = _login(client, "ДЖКІ", "official")
+    bad = client.post(f"/api/proposals/{p['id']}/decision", headers=off, json={"status": "відхилено", "actor": "ДЖКІ",
+                                                                  "justification": "   "})
+    assert bad.status_code == 422
+    ok = client.post(f"/api/proposals/{p['id']}/decision", headers=off,
+                     json={"status": "на розгляді", "actor": "Департамент ЖКІ", "justification": "Передано на обстеження підвалу."}).json()
+    assert ok["status"] == "на розгляді" and len(ok["history"]) == 2
+    assert client.get("/api/proposals").json()["features"]
+
+
+@pytest.mark.skipif(not LIVE, reason="потрібен доступ до gis.kyivcity.gov.ua")
+def test_live_shelters(monkeypatch):
+    import asyncio
+    from app import config
+    monkeypatch.setattr(config.settings, "force_stub", False, raising=False)
+    from app.connectors.base import FetchContext
+    from app.connectors.registry import connector_for
+    res = asyncio.run(connector_for("shelters").fetch(FetchContext()))
+    assert res.mode_used == "live" and len(res.data["features"]) > 1000
+
+
+def test_kyiv_digital_not_configured(client):
+    prov = {p["id"]: p for p in client.get("/api/auth/providers").json()}
+    assert prov["kyiv_digital"]["available"] is False
+    assert client.get("/api/auth/kyiv-digital/authorize", params={"state": "s", "code_challenge": "c"}).status_code == 501
