@@ -2,78 +2,78 @@
  "layer": "buildings",
  "snapshot_at": "2026-12-18T15:53:58+00:00",
  "count": 211403,
- "generated_at": "2026-12-18T16:56:06+00:00",
+ "generated_at": "2026-12-18T17:23:44+00:00",
  "archive": "buildings.pmtiles",
- "archive_mb": 14.0,
- "tiles": 1448,
- "minzoom": 12,
- "maxzoom": 15,
+ "archive_mb": 13.0,
+ "tiles": 471,
+ "minzoom": 11,
+ "maxzoom": 14,
  "bounds": [
   30.2394,
   50.213,
   30.8257,
   50.5908
  ],
- "tile_size": 512,
+ "tile_size": 1024,
  "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0",
  "lod": {
-  "12": {
-   "extent": 1024,
-   "simplify": 1.0,
+  "11": {
+   "extent": 2048,
+   "simplify": 2.0,
    "min_area_m2": 100.0,
    "attrs": false
   },
-  "13": {
-   "extent": 2048,
-   "simplify": 1.0,
+  "12": {
+   "extent": 4096,
+   "simplify": 2.0,
    "min_area_m2": 40.0,
    "attrs": false
   },
-  "14": {
+  "13": {
    "extent": 4096,
    "simplify": 0.0,
    "min_area_m2": 0.0,
    "attrs": true
   },
-  "15": {
-   "extent": 4096,
+  "14": {
+   "extent": 8192,
    "simplify": 0.0,
    "min_area_m2": 0.0,
    "attrs": true
   }
  },
  "zooms": {
+  "11": {
+   "tiles": 16,
+   "non_empty": 13,
+   "features": 82325,
+   "total_kb": 2607,
+   "max_tile_kb": 1100,
+   "mean_tile_kb": 200.6
+  },
   "12": {
    "tiles": 56,
    "non_empty": 35,
-   "features": 83805,
-   "total_kb": 2772,
-   "max_tile_kb": 364,
-   "mean_tile_kb": 79.2
+   "features": 139564,
+   "total_kb": 4725,
+   "max_tile_kb": 586,
+   "mean_tile_kb": 135.0
   },
   "13": {
    "tiles": 196,
-   "non_empty": 104,
-   "features": 139566,
-   "total_kb": 4977,
-   "max_tile_kb": 196,
-   "mean_tile_kb": 47.9
+   "non_empty": 105,
+   "features": 211403,
+   "total_kb": 10076,
+   "max_tile_kb": 456,
+   "mean_tile_kb": 96.0
   },
   "14": {
    "tiles": 756,
    "non_empty": 318,
    "features": 211403,
-   "total_kb": 10153,
-   "max_tile_kb": 184,
-   "mean_tile_kb": 31.9
-  },
-  "15": {
-   "tiles": 2970,
-   "non_empty": 991,
-   "features": 211403,
-   "total_kb": 10310,
-   "max_tile_kb": 73,
-   "mean_tile_kb": 10.4
+   "total_kb": 10312,
+   "max_tile_kb": 186,
+   "mean_tile_kb": 32.4
   }
  },
  "heights": {

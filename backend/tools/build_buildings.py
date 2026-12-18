@@ -44,15 +44,20 @@ RAW = BASE_DIR.parent / "data" / "buildings_raw.jsonl"
 OUT = BASE_DIR.parent.parent / "frontend" / "public" / "tiles" / "buildings"
 PMTILES = OUT.parent / "buildings.pmtiles"
 RAW_MAX_AGE_S = 7 * 24 * 3600
-# Рівні деталізації для тайла 512 px:
-#   extent   — сітка координат тайла (1024 на z12 ≈ 2 одиниці на піксель: дельти вміщаються в 1 байт);
+# Рівні деталізації для тайла 1024 px:
+#   extent   — сітка координат тайла (2048 на z11 ≈ 2 одиниці на піксель: дельти вміщаються в 1 байт);
 #   simplify — допуск спрощення в одиницях сітки; min_area_m2 — слід, менший за піксель, не показуємо;
 #   attrs    — чи писати адресу (для підказки при наведенні).
+#
+# Тайли показуються по 1024 px (TILE_SIZE): на тому самому масштабі карти їх у 4 рази менше, ніж
+# 512-піксельних, а кожен тайл — це окремі виклики малювання. Тому рівні зсунуті на один нагору
+# порівняно з 0.2: z13 тепер несе повну деталізацію, яку раніше ніс z14.
+TILE_SIZE = 1024
 LOD = {
-    12: dict(extent=1024, simplify=1.0, min_area_m2=100.0, attrs=False),
-    13: dict(extent=2048, simplify=1.0, min_area_m2=40.0, attrs=False),
-    14: dict(extent=4096, simplify=0.0, min_area_m2=0.0, attrs=True),
-    15: dict(extent=4096, simplify=0.0, min_area_m2=0.0, attrs=True),
+    11: dict(extent=2048, simplify=2.0, min_area_m2=100.0, attrs=False),
+    12: dict(extent=4096, simplify=2.0, min_area_m2=40.0, attrs=False),
+    13: dict(extent=4096, simplify=0.0, min_area_m2=0.0, attrs=True),
+    14: dict(extent=8192, simplify=0.0, min_area_m2=0.0, attrs=True),
 }
 
 
@@ -228,7 +233,7 @@ def write_pmtiles(tiles: dict[tuple[int, int, int], bytes], path: Path) -> int:
         w.finalize({
             "tile_type": TileType.MVT, "tile_compression": Compression.GZIP,
             "min_lon_e7": e7(minx), "min_lat_e7": e7(miny), "max_lon_e7": e7(maxx), "max_lat_e7": e7(maxy),
-            "center_zoom": 12, "center_lon_e7": e7(30.5234), "center_lat_e7": e7(50.4501),
+            "center_zoom": 11, "center_lon_e7": e7(30.5234), "center_lat_e7": e7(50.4501),
         }, {
             "name": "Будівлі Києва", "attribution": "ГІС Києва; висоти частково © учасники OpenStreetMap (ODbL)",
             "vector_layers": [{"id": "buildings", "fields": {"objectid": "Number", "floors": "Number", "h": "Number",
@@ -263,7 +268,7 @@ def main() -> None:
         "layer": "buildings", "snapshot_at": snapshot_at, "count": len(props),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "archive": PMTILES.name, "archive_mb": round(size / 2**20, 1), "tiles": len(tiles),
-        "minzoom": min(LOD), "maxzoom": max(LOD), "bounds": list(settings.kyiv_bbox), "tile_size": 512,
+        "minzoom": min(LOD), "maxzoom": max(LOD), "bounds": list(settings.kyiv_bbox), "tile_size": TILE_SIZE,
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
         "zooms": {str(z): v for z, v in stats.items()},
         "heights": hrep,

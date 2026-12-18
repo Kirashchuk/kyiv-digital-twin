@@ -51,8 +51,9 @@ layers:
       url: tiles/buildings.pmtiles
       format: pmtiles
       meta: tiles/buildings/meta.json
-      minzoom: 12
-      maxzoom: 15
+      tile_size: 1024    # тайл на 1024 px: у 4 рази менше тайлів на екрані → менше викликів малювання
+      minzoom: 11
+      maxzoom: 14
     params:
       service: Адреси_полі
       layer: 0

@@ -34,12 +34,6 @@ function aqiColor(v: number): RGBA {
   const stops: [number, string][] = [[20, '#50f0e6'], [40, '#50ccaa'], [60, '#f0e641'], [80, '#ff5050'], [100, '#960032'], [1e9, '#7d2181']];
   return hex(stops.find(([s]) => v <= s)![1], 120);
 }
-function floorsColor(f: number): RGBA {
-  if (f >= 20) return [251, 191, 36, 235];
-  if (f >= 12) return [56, 189, 248, 230];
-  if (f >= 6) return [148, 163, 184, 225];
-  return [100, 116, 139, 220];
-}
 /** Межі Києва (WGS84): тайли будівель поза ними не запитуються. */
 const KYIV_EXTENT = [30.2394, 50.213, 30.8257, 50.5908];
 const congestion = (c: number): RGBA => (c > 0.7 ? hex('#ef4444') : c > 0.4 ? hex('#f59e0b') : hex('#22c55e'));
@@ -56,12 +50,50 @@ export function sunTimestamp(minutes: number): number {
   return midnightUtc + (minutes - kyivOffsetMinutes(now)) * 60_000;
 }
 
+const FLOOR_PALETTE: RGBA[] = [[100, 116, 139, 220], [148, 163, 184, 225], [56, 189, 248, 230], [251, 191, 36, 235]];
+const floorClass = (f: number) => (f >= 20 ? 3 : f >= 12 ? 2 : f >= 6 ? 1 : 0);
+
+/**
+ * Бінарні полігони MVT → дані SolidPolygonLayer: висота й колір — масиви на вершину (простий цикл по
+ * типізованих масивах), трикутники дахів — з воркера, індекс вибору — глобальний id будівлі.
+ */
+function toSolidPolygons(bin: any, metersPerFloor: number) {
+  const pg = bin?.polygons;
+  if (!pg || pg.polygonIndices.value.length < 2) return null;
+  const n = pg.positions.value.length / pg.positions.size;
+  const floors = pg.numericProps.floors?.value;
+  const h = pg.numericProps.h?.value;
+  const elevation = new Float32Array(n);
+  const color = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const f = (floors && floors[i]) || 1;
+    const hv = h ? h[i] : 0;
+    elevation[i] = hv > 0 ? hv : f * metersPerFloor;
+    const c = FLOOR_PALETTE[floorClass(f)];
+    color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
+  }
+  const vertexValid = new Uint16Array(n).fill(1);
+  for (const idx of pg.primitivePolygonIndices.value) if (idx > 0) vertexValid[idx - 1] = 0;
+  return {
+    length: pg.polygonIndices.value.length - 1,
+    startIndices: pg.polygonIndices.value,
+    attributes: {
+      getPolygon: pg.positions,
+      ...(pg.triangles ? { indices: pg.triangles.value } : {}),
+      instanceVertexValid: { size: 1, value: vertexValid },
+      rowIndexes: { size: 1, type: 'uint32', value: new Uint32Array(pg.globalFeatureIds.value) },
+      getElevation: { size: 1, value: elevation },
+      getFillColor: { size: 4, value: color, normalized: true },
+    },
+  };
+}
+
 /** Тайли з бінарними даними: вибір повертає індекс, тож відновлюємо GeoJSON-об'єкт для підказки й картки. */
 class BinaryTileLayer extends TileLayer<any> {
   static layerName = 'BinaryTileLayer';
   getPickingInfo(params: any) {
     const info: any = super.getPickingInfo(params);
-    const data = params.sourceLayer?.props?.data;
+    const data = params.sourceLayer?.props?.binary ?? params.sourceLayer?.props?.data;
     if (!info.object && info.index >= 0 && data?.polygons) {
       info.object = binaryToGeojson(data, { globalFeatureId: info.index });
     }
@@ -108,8 +140,12 @@ export class DeckController {
     const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: [255, 236, 200], intensity: 1.1 * day, _shadow: state.shadows && day > 0.1 });
     const ambient = new AmbientLight({ color: [170, 190, 230], intensity: 0.45 + 0.25 * (1 - day) });
     // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
+    // У шейдер передаються лише ті джерела, що світять: кожне зайве — це обчислення на кожен піксель стін.
     const night = new DirectionalLight({ color: [150, 170, 220], intensity: 1.4 * (1 - day), direction: [-1, -2, -3] });
-    const effect = new LightingEffect({ ambient, sun, night });
+    const lights: Record<string, any> = { ambient };
+    if (day > 0.1 || state.shadows) lights.sun = sun;
+    if (day < 1) lights.night = night;
+    const effect = new LightingEffect(lights);
     (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
     return effect;
   }
@@ -186,7 +222,7 @@ export class DeckController {
   private pmtiles: PMTiles | null = null;
 
   private buildingsLayer(meta: LayerMeta) {
-    const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', minzoom: 12, maxzoom: 15 };
+    const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
     const mpf = meta.style.meters_per_floor ?? 3;
     const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
@@ -202,29 +238,37 @@ export class DeckController {
       minZoom: vt.minzoom,
       maxZoom: vt.maxzoom,
       extent: KYIV_EXTENT,
-      tileSize: 512,
+      tileSize: vt.tile_size ?? 512,
       maxCacheByteSize: 96 * 1024 * 1024,
       pickable: true,
       autoHighlight: true,
       highlightColor: [56, 189, 248, 200],
       getTileData: async ({ url: tileUrl, index, signal }: any) => {
+        let bin: any = null;
         if (archive) {
           const r = await archive.getZxy(index.z, index.x, index.y, signal);
-          return r?.data ? parse(r.data, MVTLoader, mvt(index) as any) : null;
+          bin = r?.data ? await parse(r.data, MVTLoader, mvt(index) as any) : null;
+        } else if (tileUrl) {
+          bin = await load(tileUrl, MVTLoader, { ...mvt(index), fetch: { signal } } as any);
         }
-        return tileUrl ? load(tileUrl, MVTLoader, { ...mvt(index), fetch: { signal } } as any) : null;
+        // byteLength потрібен кешу тайлів (maxCacheByteSize); без нього deck.gl на кожен тайл пише помилку
+        // в консоль разом з усіма даними тайла — це гальмує і тримає пам'ять.
+        return bin ? { binary: bin, solid: toSolidPolygons(bin, mpf), byteLength: (bin.byteLength ?? 0) * 3 } : null;
       },
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
-      renderSubLayers: (props: any) => new GeoJsonLayer({
+      // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
+      // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
+      renderSubLayers: (props: any) => (props.data?.solid ? new SolidPolygonLayer({
         ...props,
-        id: `${props.id}-geo`,
-        extruded: true, filled: true, stroked: false, wireframe: false,
+        id: `${props.id}-solid`,
+        data: props.data.solid,
+        binary: props.data.binary,
+        _normalize: false,
         // MVT у WGS84: зовнішні кільця проти годинникової стрілки — інакше нормалі стін інвертовані й стіни темні
         _windingOrder: 'CCW',
-        getElevation: (f: any) => f.properties.h ?? (f.properties.floors || 1) * mpf,
-        getFillColor: (f: any) => floorsColor(f.properties.floors || 1),
+        extruded: true, filled: true, wireframe: false,
         material,
-      }),
+      } as any) : null),
     } as any);
   }
 
