@@ -13,6 +13,9 @@ export function initTopbar() {
   sun.value = String(state.sunMinutes); show();
   sun.addEventListener('input', () => { state.sunMinutes = +sun.value; show(); emit(); });
 
+  const real = document.getElementById('btn-realism')!;
+  real.addEventListener('click', () => { state.realistic = !state.realistic; real.classList.toggle('on', state.realistic); emit(); });
+
   const sh = document.getElementById('btn-shadows')!;
   sh.addEventListener('click', () => { state.shadows = !state.shadows; sh.classList.toggle('on', state.shadows); emit(); });
 

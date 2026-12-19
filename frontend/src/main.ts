@@ -105,11 +105,13 @@ async function boot() {
   syncMapState(map);
 
   // 3D-рушій: фрагмент уже вантажиться з початку boot(); шари з'являються, щойно він готовий.
-  deckModule.then(({ DeckController }) => {
-    deck = new DeckController(map, onPick);
-    kdt.deck = deck;
-    deck.render();
-    deck.startRefresh((id) => load(id, 'low'));
+  deckModule.then(({ DeckController, initTrees }) => {
+    const d = new DeckController(map, onPick);
+    deck = d;
+    kdt.deck = d;
+    initTrees(map, () => { if (state.realistic) d.render(); }); // 3D-дерева реалістичного режиму (trees.ts)
+    d.render();
+    d.startRefresh((id) => load(id, 'low'));
   }).catch((e) => { console.error(e); toast('Не вдалося завантажити 3D-рушій карти. Оновіть сторінку.', 10000); });
 
   participation.then(async (p) => {

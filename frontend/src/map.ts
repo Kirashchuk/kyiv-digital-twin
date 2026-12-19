@@ -1,4 +1,4 @@
-// Базова карта: MapLibre GL JS (векторна підкладка OpenFreeMap, рельєф, сценарій підтоплення).
+// Базова карта: MapLibre GL JS (власний стиль на векторних тайлах OpenFreeMap — basemap.ts, рельєф, сценарій підтоплення).
 import * as maplibregl from 'maplibre-gl';
 import type { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -6,10 +6,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
 maplibregl.setWorkerUrl(workerUrl);
-import { state } from './state';
+import { state, terrainExaggeration } from './state';
+import { applyLook, buildStyle } from './basemap';
+import { daylight, sunTimestamp } from './sun';
 
 export const KYIV_CENTER: [number, number] = [30.5234, 50.4501];
-const STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
+// Перевірка доступності векторних тайлів OpenFreeMap (TileJSON); стиль — власний (basemap.ts).
+const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 // Відкриті тайли висот (Mapzen Terrarium на AWS Open Data); у фазі 2 — власна ЦМР Києва з лідарних/картографічних даних.
 const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
@@ -19,10 +22,16 @@ const OFFLINE_STYLE: StyleSpecification = {
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0b1220' } }],
 };
 
+let bindings: ReturnType<typeof buildStyle>['bindings'] = [];
+
 async function loadStyle(): Promise<StyleSpecification | string> {
   try {
-    const r = await fetch(STYLE_URL, { signal: AbortSignal.timeout(6000) });
-    if (r.ok) return STYLE_URL;
+    const r = await fetch(TILEJSON_URL, { signal: AbortSignal.timeout(6000) });
+    if (r.ok) {
+      const built = buildStyle(state.realistic ? 'realistic' : 'analytic', daylight(sunTimestamp(state.sunMinutes)).sky);
+      bindings = built.bindings;
+      return built.style;
+    }
   } catch { /* підкладка недоступна — працюємо офлайн */ }
   return OFFLINE_STYLE;
 }
@@ -39,6 +48,14 @@ export async function createMap(): Promise<maplibregl.Map> {
     hash: true,
     attributionControl: { compact: true },
   });
+  // deck.gl 9.4 (MapboxOverlay) з рельєфом читає висоту центру камери з map.transform.elevation — API MapLibre ≤5.
+  // У MapLibre 6 властивості transform немає: без цієї прокладки кожен кадр з увімкненим рельєфом падав з помилкою,
+  // і 3D-шари deck.gl переставали рухатися разом з картою.
+  if (!('transform' in map)) {
+    Object.defineProperty(map, 'transform', {
+      get: () => ({ elevation: map.getCenterElevation(), height: map.getCanvas().clientHeight }),
+    });
+  }
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
   await new Promise<void>((res) => map.once('load', () => res()));
@@ -51,10 +68,13 @@ export async function createMap(): Promise<maplibregl.Map> {
 }
 
 export function setTerrain(map: maplibregl.Map, on: boolean) {
-  map.setTerrain(on ? { source: 'dem', exaggeration: 1.6 } : null);
+  const cur = map.getTerrain();
+  const exaggeration = terrainExaggeration();
+  if (on && cur?.exaggeration !== exaggeration) map.setTerrain({ source: 'dem', exaggeration });
+  else if (!on && cur) map.setTerrain(null);
   if (on && !map.getLayer('hillshade')) {
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem',
-      paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#020617' } });
+      paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#020617' } }, map.getLayer('path') ? 'path' : undefined);
   } else if (!on && map.getLayer('hillshade')) {
     map.removeLayer('hillshade');
   }
@@ -101,4 +121,6 @@ export function syncMapState(map: maplibregl.Map) {
   setTerrain(map, state.terrain);
   setFlood(map, state.floodLevel);
   syncFlatBuildings(map);
+  // день/ніч підкладки й неба — за висотою сонця у вибраний час; аналітичний вигляд — темна палітра
+  if (bindings.length) applyLook(map, bindings, state.realistic ? 'realistic' : 'analytic', daylight(sunTimestamp(state.sunMinutes)).sky);
 }
