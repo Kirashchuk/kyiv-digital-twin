@@ -14,6 +14,14 @@ import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
 import { state, toast } from './state';
+import { BuildingLayer } from './building-layer';
+import { loadAppearance, lookFor } from './appearance';
+import { daylight, sunTimestamp } from './sun';
+
+export { sunTimestamp };
+import { treeLayers } from './trees';
+
+export { initTrees } from './trees';
 
 type RGBA = [number, number, number, number];
 
@@ -39,24 +47,14 @@ function aqiColor(v: number): RGBA {
 const KYIV_EXTENT = [30.2394, 50.213, 30.8257, 50.5908];
 const congestion = (c: number): RGBA => (c > 0.7 ? hex('#ef4444') : c > 0.4 ? hex('#f59e0b') : hex('#22c55e'));
 
-function kyivOffsetMinutes(d: Date): number {
-  const s = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Kyiv', timeZoneName: 'shortOffset' })
-    .formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? 'GMT+2';
-  const m = s.match(/GMT([+-]\d+)(?::(\d+))?/);
-  return m ? +m[1] * 60 + Math.sign(+m[1]) * +(m[2] ?? 0) : 120;
-}
-export function sunTimestamp(minutes: number): number {
-  const now = new Date();
-  const midnightUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return midnightUtc + (minutes - kyivOffsetMinutes(now)) * 60_000;
-}
-
 const FLOOR_PALETTE: RGBA[] = [[100, 116, 139, 220], [148, 163, 184, 225], [56, 189, 248, 230], [251, 191, 36, 235]];
 const floorClass = (f: number) => (f >= 20 ? 3 : f >= 12 ? 2 : f >= 6 ? 1 : 0);
 
 /**
  * Бінарні полігони MVT → дані SolidPolygonLayer: висота й колір — масиви на вершину (простий цикл по
  * типізованих масивах), трикутники дахів — з воркера, індекс вибору — глобальний id будівлі.
+ * Кольори — у двох варіантах: реалістичний (фасад і дах за класом будівлі з ГІС Києва, appearance.ts)
+ * та аналітичний (за поверховістю); тип вікон і «зерно» будівлі — для шейдера фасаду (building-layer.ts).
  */
 function toSolidPolygons(bin: any, metersPerFloor: number) {
   const pg = bin?.polygons;
@@ -64,18 +62,30 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
   const n = pg.positions.value.length / pg.positions.size;
   const floors = pg.numericProps.floors?.value;
   const h = pg.numericProps.h?.value;
+  const oids = pg.numericProps.objectid?.value;
   const elevation = new Float32Array(n);
   const color = new Uint8Array(n * 4);
+  const wall = new Uint8Array(n * 4);
+  const roof = new Uint8Array(n * 4);
+  const style = new Uint8Array(n * 4);
+  let lastOid = -1;
+  let look = lookFor(0, 1);
   for (let i = 0; i < n; i++) {
     const f = (floors && floors[i]) || 1;
     const hv = h ? h[i] : 0;
     elevation[i] = hv > 0 ? hv : f * metersPerFloor;
     const c = FLOOR_PALETTE[floorClass(f)];
-    color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
+    const k = i * 4;
+    color[k] = c[0]; color[k + 1] = c[1]; color[k + 2] = c[2]; color[k + 3] = c[3];
+    const oid = oids ? oids[i] : 0;
+    if (oid !== lastOid) { look = lookFor(oid, f); lastOid = oid; }
+    wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
+    roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
+    style[k] = look.win; style[k + 1] = look.seed;
   }
   const vertexValid = new Uint16Array(n).fill(1);
   for (const idx of pg.primitivePolygonIndices.value) if (idx > 0) vertexValid[idx - 1] = 0;
-  return {
+  const base = {
     length: pg.polygonIndices.value.length - 1,
     startIndices: pg.polygonIndices.value,
     attributes: {
@@ -84,9 +94,12 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
       instanceVertexValid: { size: 1, value: vertexValid },
       rowIndexes: { size: 1, type: 'uint32', value: new Uint32Array(pg.globalFeatureIds.value) },
       getElevation: { size: 1, value: elevation },
-      getFillColor: { size: 4, value: color, normalized: true },
-    },
+      getRoofColor: { size: 4, value: roof, normalized: true },
+      getBuildingStyle: { size: 4, value: style, normalized: true },
+    } as Record<string, any>,
   };
+  const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
+  return { analytic: withColor(color), realistic: withColor(wall) };
 }
 
 const COVERED: RGBA = [34, 197, 94, 215];
@@ -107,7 +120,7 @@ function coverageData(tile: any, radius: number) {
     const c = sd == null ? SMALL : sd[i] > radius ? UNCOVERED : COVERED;
     color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
   }
-  const data = { ...tile.solid, attributes: { ...tile.solid.attributes, getFillColor: { size: 4, value: color, normalized: true } } };
+  const data = { ...tile.solid.analytic, attributes: { ...tile.solid.analytic.attributes, getFillColor: { size: 4, value: color, normalized: true } } };
   tile._cov = { radius, data };
   return data;
 }
@@ -238,14 +251,17 @@ export class DeckController {
   }
 
   private lighting() {
-    // Вночі (приблизно) сонце не світить — лишається розсіяне світло міста.
-    const h = state.sunMinutes / 60;
-    const day = h > 7 && h < 16.5 ? 1 : h > 6 && h < 18 ? 0.5 : 0.05;
-    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: [255, 236, 200], intensity: 1.1 * day, _shadow: state.shadows && day > 0.1 });
-    const ambient = new AmbientLight({ color: [170, 190, 230], intensity: 0.45 + 0.25 * (1 - day) });
+    // Сила сонця — за справжньою висотою сонця над Києвом у вибраний час (sun.ts); у сутінках і вночі
+    // лишається розсіяне світло міста.
+    const dl = daylight(sunTimestamp(state.sunMinutes));
+    const day = dl.sun;
+    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: [255, 236, 200], intensity: 1.15 * day, _shadow: state.shadows && day > 0.1 });
+    // Реалістичний вигляд: більше розсіяного світла неба вдень, щоб стіни в тіні не ставали чорними
+    const ambient = new AmbientLight({ color: day > 0.5 ? [205, 214, 232] : [170, 190, 230],
+      intensity: state.realistic ? 0.3 + 0.6 * day : 0.45 + 0.25 * (1 - day) });
     // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
     // У шейдер передаються лише ті джерела, що світять: кожне зайве — це обчислення на кожен піксель стін.
-    const night = new DirectionalLight({ color: [150, 170, 220], intensity: 1.4 * (1 - day), direction: [-1, -2, -3] });
+    const night = new DirectionalLight({ color: [150, 170, 220], intensity: (state.realistic ? 0.55 : 1.2) * (1 - day), direction: [-1, -2, -3] });
     const lights: Record<string, any> = { ambient };
     if (day > 0.1 || state.shadows) lights.sun = sun;
     if (day < 1) lights.night = night;
@@ -274,6 +290,7 @@ export class DeckController {
       const l = this.layerFor(meta);
       if (l) layers.push(...(Array.isArray(l) ? l : [l]));
     }
+    if (state.realistic && state.enabled.has('buildings')) layers.push(...treeLayers());
     if (state.coverage) {
       layers.push(new GeoJsonLayer({
         id: 'coverage', data: state.coverage.data, extruded: true, pickable: true,
@@ -337,6 +354,10 @@ export class DeckController {
     const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
     const mpf = meta.style.meters_per_floor ?? 3;
     const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
+    const materialReal = { ambient: 0.5, diffuse: 0.6, shininess: 12, specularColor: [40, 42, 46] };
+    // Реалістичний вигляд (вікна, кольори фасадів і дахів) — не в сценарії покриття, де колір — це результат аналізу
+    const realism = state.realistic && state.coverageRadius == null ? 1 : 0;
+    const night = Math.round(daylight(sunTimestamp(state.sunMinutes)).night * 20) / 20;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
     const mvt = (index: any) => ({
       mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
@@ -360,6 +381,7 @@ export class DeckController {
       autoHighlight: true,
       highlightColor: [56, 189, 248, 200],
       getTileData: async ({ url: tileUrl, index, signal }: any) => {
+        await loadAppearance(); // класи будівель для кольорів і вікон (один файл на все місто, кешується)
         let bin: any = null;
         if (archive) {
           const r = await archive.getZxy(index.z, index.x, index.y, signal);
@@ -372,22 +394,26 @@ export class DeckController {
         if (signal?.aborted) return null;
         // byteLength потрібен кешу тайлів (maxCacheByteSize); без нього deck.gl на кожен тайл пише помилку
         // в консоль разом з усіма даними тайла — це гальмує і тримає пам'ять.
-        return bin ? { binary: bin, solid: toSolidPolygons(bin, mpf), byteLength: (bin.byteLength ?? 0) * 3 } : null;
+        return bin ? { binary: bin, solid: toSolidPolygons(bin, mpf), byteLength: (bin.byteLength ?? 0) * 4 } : null;
       },
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
-      updateTriggers: { renderSubLayers: [state.coverageRadius] },
-      renderSubLayers: (props: any) => (props.data?.solid ? new SolidPolygonLayer({
+      updateTriggers: { renderSubLayers: [state.coverageRadius, state.realistic, night] },
+      renderSubLayers: (props: any) => (props.data?.solid ? new BuildingLayer({
         ...props,
         id: `${props.id}-solid`,
-        data: state.coverageRadius == null ? props.data.solid : coverageData(props.data, state.coverageRadius),
+        data: state.coverageRadius != null ? coverageData(props.data, state.coverageRadius)
+          : state.realistic ? props.data.solid.realistic : props.data.solid.analytic,
         binary: props.data.binary,
         _normalize: false,
-        // MVT у WGS84: зовнішні кільця проти годинникової стрілки — інакше нормалі стін інвертовані й стіни темні
-        _windingOrder: 'CCW',
+        // Порядок обходу кілець, з яким нормалі стін дивляться назовні: перевірено за сонцем — освітлені південні
+        // стіни вдень (з 'CCW' світилися північні, а звернені до сонця були темні)
+        _windingOrder: 'CW',
         extruded: true, filled: true, wireframe: false,
-        material,
+        material: realism ? materialReal : material,
+        realism,
+        night,
       } as any) : null),
     } as any);
   }
