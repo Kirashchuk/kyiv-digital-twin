@@ -20,5 +20,15 @@ export default defineConfig({
   },
   // MapLibre 6 завантажує модульний воркер відносно свого файлу — не перепаковувати його.
   optimizeDeps: { exclude: ['maplibre-gl'] },
-  build: { chunkSizeWarningLimit: 3000 },
+  build: {
+    chunkSizeWarningLimit: 3000,
+    manifest: true, // для перевірки бюджету стартового JS (tools/bundle_budget.mjs)
+    rolldownOptions: {
+      output: {
+        // MapLibre — окремий фрагмент: його ~300 КБ gzip не змінюються між збірками застосунку і лишаються в кеші.
+        // deck.gl, loaders.gl і PMTiles потрапляють у фрагмент deck.ts, що вантажиться динамічно (див. main.ts).
+        codeSplitting: { groups: [{ name: 'maplibre', test: /node_modules[\\/]maplibre-gl[\\/]/ }] },
+      },
+    },
+  },
 });

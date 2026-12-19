@@ -4,6 +4,7 @@
 // * внутрішні системи КМДА — синтетичні заглушки (ЗАГЛУШКА);
 // * вхід і пропозиції мешканців — лише в localStorage цього браузера (демо).
 import type { Catalog, LayerResult, User } from '../api';
+import { isPointSnapshot, loadPointSnapshot } from '../snapshots';
 
 const BASE = `${import.meta.env.BASE_URL}static-data/`;
 /**
@@ -106,7 +107,13 @@ function stub(id: string, bbox = KYIV_BBOX): any {
 }
 
 // ------------------------------------------------------------------ реальні джерела з браузера
-async function arcgis(meta: any, bbox?: number[]): Promise<FC> {
+/** Таймаут запиту разом зі скасуванням ззовні (шар вимкнули або прийшов новіший запит). */
+function withTimeout(ms: number, signal?: AbortSignal): AbortSignal {
+  const t = AbortSignal.timeout(ms);
+  return signal && 'any' in AbortSignal ? (AbortSignal as any).any([signal, t]) : t;
+}
+
+async function arcgis(meta: any, bbox?: number[], signal?: AbortSignal): Promise<FC> {
   const p = meta.params;
   const layers: number[] = p.layers ?? [p.layer];
   const feats: any[] = [];
@@ -116,7 +123,7 @@ async function arcgis(meta: any, bbox?: number[]): Promise<FC> {
       const q = new URLSearchParams({ where: p.where ?? '1=1', outFields: (p.out_fields ?? ['*']).join(','), outSR: '4326',
         geometryPrecision: '6', f: 'geojson', resultRecordCount: '2000', resultOffset: String(offset) });
       if (bbox) { q.set('geometry', bbox.map((v) => v.toFixed(6)).join(',')); q.set('geometryType', 'esriGeometryEnvelope'); q.set('inSR', '4326'); q.set('spatialRel', 'esriSpatialRelIntersects'); }
-      const r = await fetch(`${ARCGIS}/${encodeURIComponent(p.service)}/FeatureServer/${lid}/query?${q}`, { signal: AbortSignal.timeout(30000) });
+      const r = await fetch(`${ARCGIS}/${encodeURIComponent(p.service)}/FeatureServer/${lid}/query?${q}`, { signal: withTimeout(30000, signal) });
       if (!r.ok) throw new Error(`ArcGIS HTTP ${r.status}`);
       const j = await r.json();
       if (j.error) throw new Error(`ArcGIS: ${JSON.stringify(j.error)}`);
@@ -129,10 +136,10 @@ async function arcgis(meta: any, bbox?: number[]): Promise<FC> {
 }
 
 /** Живі дані через HTTPS-проксі: транспорт (компактні масиви → GeoJSON) і стан тривоги. */
-async function viaProxy(meta: any, bbox?: number[]): Promise<LayerResult> {
+async function viaProxy(meta: any, bbox?: number[], signal?: AbortSignal): Promise<LayerResult> {
   const path = meta.connector === 'realtime_vehicles' ? 'vehicles' : 'alert';
   try {
-    const r = await fetch(`${PROXY}/${path}`, { signal: AbortSignal.timeout(12000) });
+    const r = await fetch(`${PROXY}/${path}`, { signal: withTimeout(12000, signal) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
     // тривога без токена на проксі — звичайна заглушка, а не збій
@@ -144,22 +151,23 @@ async function viaProxy(meta: any, bbox?: number[]): Promise<LayerResult> {
         speed_ms: v[k.speed], timestamp: v[k.ts], _layer: meta.id } }));
     return wrap(meta, 'live', { type: 'FeatureCollection', features }, j.stale ? `дані на ${j.fetched_at} (фід міста не відповідає)` : null);
   } catch (e: any) {
+    if (signal?.aborted) throw e;
     return wrap(meta, 'fallback', stub(meta.id, bbox), String(e?.message ?? e));
   }
 }
 
-async function openmeteo(meta: any) {
+async function openmeteo(meta: any, signal?: AbortSignal) {
   if (meta.params.kind === 'weather') {
     const q = new URLSearchParams({ latitude: '50.4501', longitude: '30.5234', timezone: 'Europe/Kyiv', forecast_days: '1',
       current: 'temperature_2m,relative_humidity_2m,wind_speed_10m,cloud_cover,shortwave_radiation', daily: 'sunrise,sunset,shortwave_radiation_sum' });
-    return (await fetch(`https://api.open-meteo.com/v1/forecast?${q}`)).json();
+    return (await fetch(`https://api.open-meteo.com/v1/forecast?${q}`, { signal })).json();
   }
   const grid: number[][] = [];
   for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++)
     grid.push([KYIV_BBOX[1] + (KYIV_BBOX[3] - KYIV_BBOX[1]) * (i + 0.5) / 5, KYIV_BBOX[0] + (KYIV_BBOX[2] - KYIV_BBOX[0]) * (j + 0.5) / 5]);
   const q = new URLSearchParams({ latitude: grid.map((g) => g[0].toFixed(4)).join(','), longitude: grid.map((g) => g[1].toFixed(4)).join(','),
     current: 'european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone', timezone: 'Europe/Kyiv' });
-  const rows = await (await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}`)).json();
+  const rows = await (await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}`, { signal })).json();
   return { type: 'FeatureCollection', features: (Array.isArray(rows) ? rows : [rows]).map((row: any, i: number) =>
     ({ type: 'Feature', geometry: { type: 'Point', coordinates: [grid[i][1], grid[i][0]] }, properties: { ...row.current, _layer: meta.id } })) };
 }
@@ -170,13 +178,15 @@ function wrap(meta: any, mode: string, data: any, error: string | null = null, e
     feature_count: data?.type === 'FeatureCollection' ? data.features.length : null, data, ...extra };
 }
 
-async function fetchLayer(id: string, bbox?: number[]): Promise<LayerResult> {
+async function fetchLayer(id: string, bbox?: number[], signal?: AbortSignal): Promise<LayerResult> {
   const meta = await layerMeta(id);
+  // точкові шари — компактний знімок (tools/build_points.py), один запит на сесію; bbox тут не потрібен
+  if (isPointSnapshot(meta)) return loadPointSnapshot(meta);
   const key = `${id}:${bbox?.join() ?? ''}`;
   if (cache.has(key) && !meta.refresh_s && id !== 'proposals') return cache.get(key);
   let res: LayerResult;
   if (id === 'proposals') res = wrap(meta, 'live', proposalsFC());
-  else if (PROXY && (meta.connector === 'realtime_vehicles' || meta.connector === 'alerts_in_ua')) res = await viaProxy(meta, bbox);
+  else if (PROXY && (meta.connector === 'realtime_vehicles' || meta.connector === 'alerts_in_ua')) res = await viaProxy(meta, bbox, signal);
   else if (meta.connector === 'stub' || meta.connector === 'realtime_vehicles' || meta.connector === 'alerts_in_ua') {
     // транспорт у реальному часі — HTTP на IP-адресі: браузер блокує його на HTTPS-сторінці
     const live = meta.connector === 'realtime_vehicles';
@@ -186,9 +196,10 @@ async function fetchLayer(id: string, bbox?: number[]): Promise<LayerResult> {
     res = { ...snap, mode_used: 'snapshot', source_name: `${meta.source_name} — знімок ${snap.snapshot_at.slice(0, 10)}` };
   } else {
     try {
-      const data = meta.connector === 'arcgis' ? await arcgis(meta, bbox) : await openmeteo(meta);
+      const data = meta.connector === 'arcgis' ? await arcgis(meta, bbox, signal) : await openmeteo(meta, signal);
       res = wrap(meta, 'live', data);
     } catch (e: any) {
+      if (signal?.aborted) throw e; // скасовано ззовні — не підміняти заглушкою і не кешувати
       res = wrap(meta, 'fallback', stub(id, bbox), String(e?.message ?? e));
     }
   }
@@ -232,15 +243,18 @@ const NEAR: [string, string, string][] = [['shelters', 'nearest_shelter', 'addre
 async function twinObject(layer: string, props: any, lon: number, lat: number) {
   const key = `${layer}:${props.objectid ?? props.id ?? `${lon.toFixed(6)},${lat.toFixed(6)}`}`;
   const synthetic = !!props._synthetic;
-  const prov = { source: layer, mode: synthetic ? 'stub' : 'live', synthetic };
+  const prov = { source: layer, mode: synthetic ? 'stub' : props._mode ?? 'live', synthetic }; // _mode: 'snapshot' — зі знімка
   const label = layer === 'buildings'
     ? [props.street_type_text, props.street_name, props.num_addr].filter(Boolean).join(' ') || props.addr || `Будівля #${props.objectid}`
     : String(props.name ?? props.name_po ?? props.address ?? props.title ?? props.id_object ?? `${CLASS[layer] ?? layer} #${props.objectid ?? '?'}`);
   const o: any = { key, layer, object_class: CLASS[layer] ?? layer, label, lon, lat, provenance: prov, state: [], relations: [], restrictions: [],
     attributes: Object.fromEntries(Object.entries(props).filter(([k]) => !k.startsWith('_'))) };
-  for (const [target, kind, lf] of NEAR) {
-    if (target === layer) continue;
-    const r = await fetchLayer(target);
+  // зв'язки — паралельно (раніше по черзі: перша картка чекала п'ять запитів поспіль)
+  const targets = NEAR.filter(([target]) => target !== layer);
+  const results = await Promise.all(targets.map(([target]) => fetchLayer(target).catch(() => null)));
+  for (const [i, [target, kind, lf]] of targets.entries()) {
+    const r = results[i];
+    if (!r) continue;
     const hit = r.data?.features ? nearest(r.data, [lon, lat]) : null;
     if (hit) o.relations.push({ kind, target_layer: target, distance_m: Math.round(hit[0] * 10) / 10,
       target_label: String(hit[1].properties[lf] ?? hit[1].properties.address ?? '—'), provenance: { source: r.source_name, mode: r.mode_used, synthetic: r.synthetic } });
@@ -309,7 +323,7 @@ export const staticApi = {
     const c = await fullCatalog();
     return { domains: c.domains, layers: c.layers.map(({ params: _p, ...rest }: any) => rest) };
   },
-  layer: (id: string, bbox?: number[]) => fetchLayer(id, bbox),
+  layer: (id: string, bbox?: number[], signal?: AbortSignal) => fetchLayer(id, bbox, signal),
   tile: async (id: string, z: number, x: number, y: number) => {
     const meta = await layerMeta(id);
     if (z < (meta.min_zoom ?? 0)) return wrap(meta, 'skipped', { type: 'FeatureCollection', features: [] });
