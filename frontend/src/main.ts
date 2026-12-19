@@ -11,6 +11,7 @@ import { initRoutesPanel, renderRoutesPanel, routesLoadError, showRoutePick } fr
 import { initScenarios } from './ui/scenarios';
 import { ensureRoutes, routes } from './routes';
 import { initTopbar, renderStatusChips } from './ui/topbar';
+import { initTrees } from './trees';
 
 async function boot() {
   registerServiceWorker();
@@ -32,6 +33,8 @@ async function boot() {
   const map = await createMap();
   const deck = new DeckController(map, (layerId, info) => (layerId === 'routes' ? showRoutePick(info) : showObject(layerId, info)));
   (window as any).__kdt = { map, deck, routes: () => routes }; // для вимірювань (tools/perf.mjs) і налагодження
+  initTrees(map, () => { if (state.realistic) deck.render(); });
+  syncMapState(map);
 
   const load = async (id: string) => {
     const meta = state.catalog!.layers.find((l) => l.id === id);
