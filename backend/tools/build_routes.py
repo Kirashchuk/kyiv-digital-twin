@@ -240,6 +240,13 @@ def build(out: Path) -> dict:
         "routes": routes,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
+    # дані не змінилися — лишаємо старий файл (з його датою), щоб нічне оновлення не робило порожніх комітів
+    if out.exists():
+        old = json.loads(out.read_text(encoding="utf-8"))
+        fresh = json.loads(json.dumps(snapshot, ensure_ascii=False))
+        if {k: v for k, v in old.items() if k != "snapshot_at"} == {k: v for k, v in fresh.items() if k != "snapshot_at"}:
+            print(f"маршрути без змін з {old.get('snapshot_at')}: {out}")
+            return old
     out.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"маршрутів {snapshot['totals']['routes']} ({len(routes)} напрямків), ділянок {len(segments)}, "
           f"зупинок {len(stops)}, розрив ланцюжків {broken}; {out} — {out.stat().st_size / 1e6:.2f} МБ")

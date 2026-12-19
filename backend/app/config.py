@@ -20,6 +20,8 @@ class Settings:
     force_stub: bool = os.getenv("KDT_FORCE_STUB", "0") == "1"
     # Токени для джерел, що вимагають реєстрації (не зберігати в git!)
     kyiv_air_alert_token: str | None = os.getenv("KDT_KYIV_AIR_ALERT_TOKEN")
+    # alerts.in.ua (стан тривоги в Києві): токен за формою https://alerts.in.ua/api-request
+    alerts_in_ua_token: str | None = os.getenv("KDT_ALERTS_IN_UA_TOKEN")
     cors_origins: tuple[str, ...] = tuple(os.getenv("KDT_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
     # Центр і межі Києва (WGS84)
     kyiv_bbox: tuple[float, float, float, float] = (30.2394, 50.2130, 30.8257, 50.5908)

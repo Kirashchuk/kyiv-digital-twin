@@ -6,6 +6,11 @@
 import type { Catalog, LayerResult, User } from '../api';
 
 const BASE = `${import.meta.env.BASE_URL}static-data/`;
+/**
+ * HTTPS-проксі живих даних (Cloudflare Worker, workers/realtime-proxy): адресу підставляє збірка сайту
+ * (.github/workflows/pages.yml), коли проксі розгорнуто. Без нього транспорт і тривога — заглушки.
+ */
+const PROXY = String(import.meta.env.VITE_REALTIME_PROXY ?? '').replace(/\/+$/, '');
 const ARCGIS = 'https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API';
 const KYIV_BBOX = [30.2394, 50.213, 30.8257, 50.5908];
 const CENTER = [30.5234, 50.4501];
@@ -83,7 +88,7 @@ function stub(id: string, bbox = KYIV_BBOX): any {
       const t = Date.now() / 1000, r = rng('vehicles');
       return { type: 'FeatureCollection', features: Array.from({ length: 350 }, (_, i) => {
         const a0 = r() * 2 * Math.PI, rad = 0.01 + r() * 0.12, sp = (0.00002 + r() * 0.00006) * (i % 2 ? 1 : -1), a = a0 + (sp * t) / rad;
-        return pt(CENTER[0] + Math.cos(a) * rad * 1.55, CENTER[1] + Math.sin(a) * rad, { kind: pick(r, ['tram', 'trolleybus', 'bus', 'bus']), _layer: id });
+        return pt(CENTER[0] + Math.cos(a) * rad * 1.55, CENTER[1] + Math.sin(a) * rad, { id: `stub${i}`, kind: pick(r, ['tram', 'trolleybus', 'bus', 'bus']), _layer: id });
       }) };
     }
     case 'buildings': {
@@ -123,6 +128,26 @@ async function arcgis(meta: any, bbox?: number[]): Promise<FC> {
   return { type: 'FeatureCollection', features: feats };
 }
 
+/** Живі дані через HTTPS-проксі: транспорт (компактні масиви → GeoJSON) і стан тривоги. */
+async function viaProxy(meta: any, bbox?: number[]): Promise<LayerResult> {
+  const path = meta.connector === 'realtime_vehicles' ? 'vehicles' : 'alert';
+  try {
+    const r = await fetch(`${PROXY}/${path}`, { signal: AbortSignal.timeout(12000) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+    // тривога без токена на проксі — звичайна заглушка, а не збій
+    if (j.configured === false) return wrap(meta, 'stub', stub(meta.id, bbox));
+    if (path === 'alert') return wrap(meta, 'live', j);
+    const k = Object.fromEntries((j.fields as string[]).map((f, i) => [f, i]));
+    const features = j.vehicles.map((v: any[]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [v[k.lon], v[k.lat]] },
+      properties: { id: v[k.id], route: v[k.route], kind: v[k.kind], label: v[k.label], bearing: v[k.bearing],
+        speed_ms: v[k.speed], timestamp: v[k.ts], _layer: meta.id } }));
+    return wrap(meta, 'live', { type: 'FeatureCollection', features }, j.stale ? `дані на ${j.fetched_at} (фід міста не відповідає)` : null);
+  } catch (e: any) {
+    return wrap(meta, 'fallback', stub(meta.id, bbox), String(e?.message ?? e));
+  }
+}
+
 async function openmeteo(meta: any) {
   if (meta.params.kind === 'weather') {
     const q = new URLSearchParams({ latitude: '50.4501', longitude: '30.5234', timezone: 'Europe/Kyiv', forecast_days: '1',
@@ -151,10 +176,11 @@ async function fetchLayer(id: string, bbox?: number[]): Promise<LayerResult> {
   if (cache.has(key) && !meta.refresh_s && id !== 'proposals') return cache.get(key);
   let res: LayerResult;
   if (id === 'proposals') res = wrap(meta, 'live', proposalsFC());
-  else if (meta.connector === 'stub' || meta.connector === 'realtime_vehicles') {
+  else if (PROXY && (meta.connector === 'realtime_vehicles' || meta.connector === 'alerts_in_ua')) res = await viaProxy(meta, bbox);
+  else if (meta.connector === 'stub' || meta.connector === 'realtime_vehicles' || meta.connector === 'alerts_in_ua') {
     // транспорт у реальному часі — HTTP на IP-адресі: браузер блокує його на HTTPS-сторінці
-    res = wrap(meta, meta.connector === 'stub' ? 'stub' : 'fallback', stub(id, bbox),
-      meta.connector === 'stub' ? null : 'HTTP-джерело недоступне зі статичної HTTPS-сторінки');
+    const live = meta.connector === 'realtime_vehicles';
+    res = wrap(meta, live ? 'fallback' : 'stub', stub(id, bbox), live ? 'HTTP-джерело недоступне зі статичної HTTPS-сторінки (HTTPS-проксі не розгорнуто)' : null);
   } else if (meta.connector === 'ckan' || meta.connector === 'portal_file') {
     const snap = await (await fetch(`${BASE}layer_${id}.json`)).json();
     res = { ...snap, mode_used: 'snapshot', source_name: `${meta.source_name} — знімок ${snap.snapshot_at.slice(0, 10)}` };
