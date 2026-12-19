@@ -7,6 +7,9 @@
 #
 # Додати новий шар з ГІС Києва (ArcGIS Enterprise, KYIV_API) можна без коду:
 # скопіюйте блок типу `arcgis` і вкажіть service/layer.
+#
+# `snapshot` — готовий знімок у frontend/public: обидві версії сайту беруть його замість живого запиту.
+#   format: points — компактний знімок точкового шару (tools/build_points.py), без format — маршрути.
 # Перелік сервісів: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API?f=json
 
 domains:
@@ -72,6 +75,7 @@ layers:
       service: stiykist
       layer: 0
       out_fields: [objectid, district, address, type, kind, type_building, owner, type_ownership, invalid, working_time, actual]
+    snapshot: { url: snapshots/points/shelters.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#ef4444", radius: 4 }
     source_name: ГІС Києва, KYIV_API/stiykist (Укриття)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/0
@@ -85,6 +89,7 @@ layers:
       service: stiykist
       layer: 2
       out_fields: [objectid, name_po, type_po, district, address, working_time, generator, heater, water, internet, first_aid, availability, actual]
+    snapshot: { url: snapshots/points/heating_points.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#f59e0b", radius: 5 }
     source_name: ГІС Києва, KYIV_API/stiykist (Пункти обігріву)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/2
@@ -98,6 +103,7 @@ layers:
       service: stiykist
       layer: 1
       out_fields: [objectid, district, address, organizationname, welldepth, generator, wateranalysis, actual_buv]
+    snapshot: { url: snapshots/points/pump_rooms.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#0ea5e9", radius: 5 }
     source_name: ГІС Києва, KYIV_API/stiykist (Бювети)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/stiykist/FeatureServer/1
@@ -132,6 +138,7 @@ layers:
     connector: arcgis
     mode: auto
     params: { service: transport_public, layer: 4, out_fields: [objectid, name, name_eng, line] }
+    snapshot: { url: snapshots/points/metro_stations.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#e11d48", radius: 6 }
     source_name: ГІС Києва, KYIV_API/transport_public
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/4
@@ -141,7 +148,8 @@ layers:
     domain: transport
     connector: arcgis
     mode: auto
-    params: { service: transport_public, layer: 0 }
+    params: { service: transport_public, layer: 0, out_fields: [objectid, code1, name, name_eng] }
+    snapshot: { url: snapshots/points/stops.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#a3e635", radius: 2 }
     source_name: ГІС Києва, KYIV_API/transport_public (Зупинки)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/0
@@ -193,6 +201,7 @@ layers:
     connector: arcgis
     mode: auto
     params: { service: Prozorro_public, layers: [0, 1, 2], out_fields: [objectid, id_object, district, address, type_object, status_object, square, energy_max] }
+    snapshot: { url: snapshots/points/property_lease.json, format: points }   # tools/build_points.py
     style: { kind: point, color_field: status_object, radius: 5 }
     source_name: ГІС Києва, KYIV_API/Prozorro_public
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Prozorro_public/FeatureServer
@@ -229,6 +238,7 @@ layers:
       lat_field: lat
       lon_field: lon
       fields: [uid, type, addressPostDistrict, addressThoroughfare, addressLocatorDesignator, addressDescription, balanceHolderName, area, startDate, inventoryDate, elements]
+    snapshot: { url: snapshots/points/playgrounds.json, format: points }   # tools/build_points.py
     style: { kind: point, color: "#34d399", radius: 3 }
     source_name: Портал даних Києва, «Дані про дитячі, спортивні та інші майданчики…» (playgrounds.csv)
     source_url: https://data.kyivcity.gov.ua/dashboard/dytiachi-i-sportyvni-maidanchyky

@@ -43,7 +43,8 @@ def _label(layer: str, p: dict[str, Any]) -> str:
 async def enrich(layer: str, properties: dict[str, Any], lon: float, lat: float) -> TwinObject:
     key = f"{layer}:{properties.get('objectid') or properties.get('id') or f'{lon:.6f},{lat:.6f}'}"
     synthetic = bool(properties.get("_synthetic"))
-    base_prov = Provenance(source=layer, mode="stub" if synthetic else "live", synthetic=synthetic)
+    # _mode: "snapshot" — об'єкт зі знімка точкового шару (tools/build_points.py), а не з живого запиту
+    base_prov = Provenance(source=layer, mode="stub" if synthetic else str(properties.get("_mode") or "live"), synthetic=synthetic)
     obj = TwinObject(key=key, layer=layer, object_class=CLASS.get(layer, layer), label=_label(layer, properties),
                      lon=lon, lat=lat, provenance=base_prov,
                      attributes={k: v for k, v in properties.items() if not k.startswith("_")})

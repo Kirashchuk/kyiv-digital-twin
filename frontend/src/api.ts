@@ -9,8 +9,9 @@ export interface LayerMeta {
   id: string; title: string; domain: string; connector: string; mode: string;
   tiled?: boolean; min_zoom?: number; refresh_s?: number;
   vector_tiles?: { url: string; meta?: string; format?: 'pmtiles' | 'xyz'; tile_size?: number; minzoom: number; maxzoom: number };
-  /** Готовий знімок у frontend/public (однаковий для локальної і статичної версій), напр. маршрути. */
-  snapshot?: { url: string };
+  /** Готовий знімок у frontend/public (однаковий для локальної і статичної версій): маршрути або точковий шар
+   *  (format: points — компактний знімок tools/build_points.py). */
+  snapshot?: { url: string; format?: 'points' };
   style: Record<string, any>; source_name: string; source_url: string | null;
 }
 export interface Catalog { domains: { id: string; title: string }[]; layers: LayerMeta[] }
@@ -41,7 +42,8 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const serverApi = {
   catalog: () => req<Catalog>('/api/catalog'),
-  layer: (id: string, bbox?: number[]) => req<LayerResult>(`/api/layers/${id}${bbox ? `?bbox=${bbox.join(',')}` : ''}`),
+  layer: (id: string, bbox?: number[], signal?: AbortSignal) =>
+    req<LayerResult>(`/api/layers/${id}${bbox ? `?bbox=${bbox.join(',')}` : ''}`, { signal }),
   tile: (id: string, z: number, x: number, y: number) => req<LayerResult>(`/api/tiles/${id}/${z}/${x}/${y}`),
   sources: () => req<any[]>('/api/sources/status'),
   geocode: (q: string) => req<{ mode_used: Mode; results: Address[]; error?: string }>(`/api/geocode?q=${encodeURIComponent(q)}`),

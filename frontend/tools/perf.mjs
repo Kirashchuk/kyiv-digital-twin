@@ -1,6 +1,7 @@
 // Вимірювання швидкодії 3D-шару будівель у справжньому браузері (Chrome або Edge через playwright-core).
 //
 //   node tools/perf.mjs [url] [--headed] [--browser=chrome|msedge] [--no-repeat]
+//   CHROME_PATH=/шлях/до/chromium node tools/perf.mjs …   (Linux, CI)
 //
 // Для кожного виду — окремий «холодний» профіль без кешу: час до готовності шару будівель, кількість запитів
 // і обсяг даних будівель з мережі, FPS під час рівномірного обертання карти на 120° за 4 с. Потім — повторне
@@ -76,9 +77,11 @@ async function measureLoad(page, navigate) {
 }
 const s = (ms) => (ms != null ? +(ms / 1000).toFixed(2) : null);
 
+// CHROME_PATH — шлях до іншого Chromium (Linux, CI); інакше встановлений Chrome або Edge за --browser.
+const exe = process.env.CHROME_PATH;
 const browser = await chromium.launch({
-  channel, headless: !headed,
-  args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl', '--use-angle=d3d11'],
+  ...(exe ? { executablePath: exe } : { channel }), headless: !headed,
+  args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
 });
 const results = [];
 let renderer = null;

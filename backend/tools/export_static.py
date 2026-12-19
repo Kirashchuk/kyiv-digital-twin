@@ -2,7 +2,8 @@
 
 * catalog.json — каталог шарів разом з параметрами конекторів (браузер сам
   звертається до ГІС Києва та Open-Meteo, бо вони дозволяють CORS);
-* знімки джерел без CORS (Портал даних Києва) — layer_<id>.json з датою.
+* знімки джерел без CORS (Портал даних Києва) — layer_<id>.json з датою; точкові шари зі `snapshot`
+  у каталозі (напр. майданчики) натомість пише tools/build_points.py у snapshots/points/.
 
 Запуск: .venv/bin/python -m tools.export_static ../frontend/public/static-data [--catalog-only]
 (--catalog-only — оновити лише catalog.json, не чіпаючи знімків Порталу даних)
@@ -41,8 +42,8 @@ async def main(out: Path, catalog_only: bool = False) -> None:
     if catalog_only:
         return
     for layer in cat["layers"]:
-        if layer["connector"] not in SNAPSHOT_CONNECTORS:
-            continue
+        if layer["connector"] not in SNAPSHOT_CONNECTORS or layer.get("snapshot"):
+            continue  # шари з власним знімком (snapshot у каталозі) будує tools/build_points.py
         res = await connector_for(layer["id"]).fetch(FetchContext())
         if res.mode_used != "live":
             raise SystemExit(f"{layer['id']}: джерело недоступне ({res.error}) — знімок не створено")
