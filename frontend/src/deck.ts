@@ -11,6 +11,7 @@ import { MVTLoader } from '@loaders.gl/mvt';
 import mvtWorkerUrl from '@loaders.gl/mvt/mvt-worker.js?url';
 import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
+import { routeLayers, routeTooltip } from './routes';
 import { state, toast } from './state';
 
 type RGBA = [number, number, number, number];
@@ -138,8 +139,10 @@ export class DeckController {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
       if (state.shadows) { toast('Вимкніть «Тіні», щоб вибирати об’єкти'); return; }
       const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 });
-      // пріоритет: конкретні об'єкти над районами
-      const info = hits.find((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground') ?? hits[0];
+      // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
+      const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
+      let info = specific[0] ?? hits[0];
+      if (info?.layer?.id === 'routes') info = specific.find((h) => h.layer!.id !== 'routes' && !h.layer!.id.startsWith('buildings')) ?? info;
       if (info?.object && info.layer) onPick(info.layer.id.split('-')[0], info);
     });
   }
@@ -148,6 +151,7 @@ export class DeckController {
     const p: any = (info.object as any)?.properties ?? info.object;
     if (!p) return null;
     const id = info.layer?.id.split('-')[0];
+    if (id === 'routes') { const t = routeTooltip(info.layer!.id, info.object); return t ? { text: t } : null; }
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
     const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${(p.shelter_distance_m ?? p.sd) != null ? ` · до укриття ${Math.round(p.shelter_distance_m ?? p.sd)} м` : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
@@ -183,7 +187,10 @@ export class DeckController {
       getPolygon: (d: any) => d, getFillColor: [0, 0, 0, 0], shadowEnabled: true, pickable: false,
     } as any));
 
-    for (const meta of cat.layers) {
+    // Площинні й лінійні шари — під точковими: інакше лінії маршрутів на тій самій висоті перекривають
+    // зупинки, укриття тощо і при наведенні, і при кліку.
+    const below = (m: LayerMeta) => ['polygon', 'extrusion', 'line', 'routes'].includes(m.style?.kind);
+    for (const meta of [...cat.layers.filter(below), ...cat.layers.filter((m) => !below(m))]) {
       if (!state.enabled.has(meta.id)) continue;
       const l = this.layerFor(meta);
       if (l) layers.push(...(Array.isArray(l) ? l : [l]));
@@ -202,6 +209,7 @@ export class DeckController {
   private layerFor(meta: LayerMeta): Layer | Layer[] | null {
     const s = meta.style ?? {};
     if (meta.id === 'buildings') return this.buildingsLayer(meta);
+    if (s.kind === 'routes') return routeLayers();
     const res = state.results.get(meta.id);
     if (!res?.data || s.kind === 'status' || s.kind === 'attribute' || s.kind === 'catalog') return null;
     const data = res.data;

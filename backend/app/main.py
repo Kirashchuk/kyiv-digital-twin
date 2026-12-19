@@ -115,6 +115,10 @@ async def sources_status():
         if layer.get("tiled"):
             return {"layer_id": layer["id"], "mode": layer.get("mode"), "mode_used": "tiled",
                     "source_name": layer.get("source_name")}
+        if layer.get("snapshot"):  # готовий знімок у frontend/public — живий запит тут зайвий (~12 тис. об'єктів)
+            return {"layer_id": layer["id"], "title": layer["title"], "domain": layer["domain"], "mode": layer.get("mode"),
+                    "mode_used": "snapshot", "synthetic": False, "error": None,
+                    "source_name": layer.get("source_name"), "source_url": layer.get("source_url")}
         res = await connector_for(layer["id"]).fetch(FetchContext())
         return {"layer_id": layer["id"], "title": layer["title"], "domain": layer["domain"], "mode": layer.get("mode"),
                 "mode_used": res.mode_used, "synthetic": res.synthetic, "error": res.error,

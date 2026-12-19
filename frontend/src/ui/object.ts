@@ -2,6 +2,7 @@
 import type { PickingInfo } from '@deck.gl/core';
 import { api } from '../api';
 import { state, esc, modeBadge, toast } from '../state';
+import { appendStopRoutes } from './routes';
 
 const REL: Record<string, string> = {
   nearest_shelter: 'Найближче укриття', nearest_heating_point: 'Пункт незламності', nearest_metro: 'Станція метро',
@@ -18,12 +19,13 @@ const ATTR: Record<string, string> = {
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
   height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
+  code1: 'Код зупинки (ГІС)', name_eng: 'Назва латиницею',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
 };
 const HEIGHT_SRC: Record<string, string> = {
   gis: 'ГІС Києва (поверховість)', osm: 'OpenStreetMap (ГІС без поверховості)', est: 'оцінка за сусідніми будинками (немає в ГІС і OSM)',
 };
-const HIDE = new Set(['id', 'creator', 'editor', 'creationdate', 'editdate', 'koatyy1', 'objectid', 'globalid', 'guid', 'rgb', 'Shape__Area', 'Shape__Length']);
+const HIDE = new Set(['id', 'creator', 'editor', 'creationdate', 'editdate', 'koatyy1', 'objectid', 'globalid', 'globalid_1', 'guid', 'rgb', 'Shape__Area', 'Shape__Length']);
 
 function centroid(geom: any): [number, number] {
   if (geom.type === 'Point') return geom.coordinates;
@@ -71,6 +73,7 @@ export async function showObject(layerId: string, info: PickingInfo) {
       <h3>Обмеження користування</h3><table>${o.restrictions.map((s: any) => row(s.name, s.value, s.provenance)).join('') || '<tr><td>не виявлено в доступних джерелах</td></tr>'}</table>
       ${layerId === 'buildings' && ['Polygon', 'MultiPolygon'].includes(geom.type) ? `<button id="btn-solar" class="primary">Розрахувати сонячний потенціал даху</button><div id="solar-out"></div>` : ''}
       <button id="btn-propose-here" class="ghost">Запропонувати зміну для цього об'єкта</button>`;
+    if (layerId === 'stops') void appendStopRoutes(tab, props.code1);
     document.getElementById('btn-solar')?.addEventListener('click', async () => {
       const w = state.results.get('weather');
       const today = w && !w.synthetic ? w.data?.daily?.shortwave_radiation_sum?.[0] : null;

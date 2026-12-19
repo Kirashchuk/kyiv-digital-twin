@@ -4,7 +4,8 @@
   звертається до ГІС Києва та Open-Meteo, бо вони дозволяють CORS);
 * знімки джерел без CORS (Портал даних Києва) — layer_<id>.json з датою.
 
-Запуск: .venv/bin/python -m tools.export_static ../frontend/public/static-data
+Запуск: .venv/bin/python -m tools.export_static ../frontend/public/static-data [--catalog-only]
+(--catalog-only — оновити лише catalog.json, не чіпаючи знімків Порталу даних)
 """
 from __future__ import annotations
 
@@ -20,11 +21,13 @@ from app.connectors.registry import connector_for, load_catalog
 SNAPSHOT_CONNECTORS = {"ckan", "portal_file"}
 
 
-async def main(out: Path) -> None:
+async def main(out: Path, catalog_only: bool = False) -> None:
     out.mkdir(parents=True, exist_ok=True)
     cat = load_catalog()
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     (out / "catalog.json").write_text(json.dumps({**cat, "exported_at": stamp}, ensure_ascii=False), encoding="utf-8")
+    if catalog_only:
+        return
     for layer in cat["layers"]:
         if layer["connector"] not in SNAPSHOT_CONNECTORS:
             continue
@@ -38,4 +41,5 @@ async def main(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main(Path(sys.argv[1] if len(sys.argv) > 1 else "../frontend/public/static-data")))
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    asyncio.run(main(Path(args[0] if args else "../frontend/public/static-data"), "--catalog-only" in sys.argv))

@@ -44,6 +44,28 @@ def test_catalog_exposes_vector_tiles(client):
     assert vt["minzoom"] <= 12 and vt["maxzoom"] >= 14 and vt["tile_size"] in (512, 1024)
 
 
+def test_routes_snapshot_layer(client):
+    r = next(layer for layer in client.get("/api/catalog").json()["layers"] if layer["id"] == "routes")
+    assert r["snapshot"]["url"] == "snapshots/routes.json" and r["style"]["kind"] == "routes"
+    status = {s["layer_id"]: s for s in client.get("/api/sources/status").json()}
+    assert status["routes"]["mode_used"] == "snapshot"
+
+
+def test_routes_snapshot_file_is_consistent():
+    """Знімок маршрутів (tools/build_routes.py): ланцюжки ділянок і посилання на зупинки цілі."""
+    import json
+    from pathlib import Path
+    snap = json.loads((Path(__file__).resolve().parents[2] / "frontend/public/snapshots/routes.json").read_text(encoding="utf-8"))
+    stops, segs, routes = snap["stops"], snap["segments"], snap["routes"]
+    assert {r["m"] for r in routes} == {"tram", "trolleybus", "bus", "minibus", "rail"}
+    assert snap["totals"]["routes"] == len({(r["m"], r["n"]) for r in routes}) > 200
+    assert all(0 <= a < len(stops) and 0 <= b < len(stops) and len(c) >= 4 and len(c) % 2 == 0 for a, b, c in segs)
+    for r in routes:
+        assert r["s"] and segs[r["s"][0]][0] == r["a"] and segs[r["s"][-1]][1] == r["b"]
+    breaks = sum(segs[x][1] != segs[y][0] for r in routes for x, y in zip(r["s"], r["s"][1:]))
+    assert breaks == snap["totals"]["chain_breaks"] < 20
+
+
 def test_geocode_where_is_safe_and_formatted():
     from app.geocode import build_where
     assert build_where("Хрещатик 22") == "UPPER(full_addr) LIKE UPPER('%Хрещатик, 22%')"
