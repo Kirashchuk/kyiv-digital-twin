@@ -39,7 +39,7 @@ const VS_MAIN_END = /* glsl */ `\
   if (building.realism > 0.5 && solidPolygon.extruded) {
     // дах бачить усе небо (стіна — половину): додаткове розсіяне світло вдень
     vColor.rgb = lighting_getLightColor(roofColors.rgb, project.cameraPosition, geometry.position.xyz, geometry.normal)
-      + roofColors.rgb * 0.22 * (1.0 - building.night);
+      + roofColors.rgb * 0.08 * (1.0 - building.night);
   }
 #endif
   vBase = fillColors.rgb;

@@ -25,6 +25,9 @@ export { initTrees } from './trees';
 
 type RGBA = [number, number, number, number];
 
+type RGB3 = [number, number, number];
+const mix3 = (a: RGB3, b: RGB3, t: number): RGB3 => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as RGB3;
+
 const hex = (h: string, a = 255): RGBA => {
   const n = parseInt(h.replace('#', ''), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
@@ -287,16 +290,24 @@ export class DeckController {
     // лишається розсіяне світло міста.
     const dl = daylight(sunTimestamp(state.sunMinutes));
     const day = dl.sun;
-    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: [255, 236, 200], intensity: 1.15 * day, _shadow: state.shadows && day > 0.1 });
-    // Реалістичний вигляд: більше розсіяного світла неба вдень, щоб стіни в тіні не ставали чорними
-    const ambient = new AmbientLight({ color: day > 0.5 ? [205, 214, 232] : [170, 190, 230],
-      intensity: state.realistic ? 0.3 + 0.6 * day : 0.45 + 0.25 * (1 - day) });
+    const R = state.realistic;
+    // Низьке сонце (зимовий день, ранок, вечір) — тепле; удень — майже біле
+    const warm = Math.min(1, Math.max(0, (dl.elevation - 2) / 23));
+    const sunColor: RGB3 = R ? mix3([255, 178, 120], [255, 240, 218], warm) : [255, 236, 200];
+    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: sunColor, intensity: (R ? 0.8 : 1.15) * day, _shadow: state.shadows && day > 0.1 });
+    // Реалістичний вигляд: розсіяне світло неба йде за освітленістю неба (dl.sky), а не за силою прямого сонця.
+    // Інакше взимку вже о 15:00 (сонце на 3–4° над обрієм) стіни в тіні ставали темно-сірими, хоча небо ще світле
+    // і підкладка денна; нейтральний колір неба лишає справжні кольори фасадів, синюватий — лише вночі.
+    const ambient = R
+      ? new AmbientLight({ color: mix3([150, 168, 210], [228, 227, 226], dl.sky), intensity: 0.2 + 0.7 * dl.sky })
+      : new AmbientLight({ color: day > 0.5 ? [205, 214, 232] : [170, 190, 230], intensity: 0.45 + 0.25 * (1 - day) });
     // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
     // У шейдер передаються лише ті джерела, що світять: кожне зайве — це обчислення на кожен піксель стін.
-    const night = new DirectionalLight({ color: [150, 170, 220], intensity: (state.realistic ? 0.55 : 1.2) * (1 - day), direction: [-1, -2, -3] });
+    const dark = R ? 1 - dl.sky : 1 - day;
+    const night = new DirectionalLight({ color: [150, 170, 220], intensity: (R ? 0.55 : 1.2) * dark, direction: [-1, -2, -3] });
     const lights: Record<string, any> = { ambient };
     if (day > 0.1 || state.shadows) lights.sun = sun;
-    if (day < 1) lights.night = night;
+    if (dark > 0.01) lights.night = night;
     const effect = new LightingEffect(lights);
     (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
     return effect;
@@ -386,7 +397,9 @@ export class DeckController {
     const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
     const mpf = meta.style.meters_per_floor ?? 3;
     const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
-    const materialReal = { ambient: 0.5, diffuse: 0.6, shininess: 12, specularColor: [40, 42, 46] };
+    // Реалістичний вигляд: стіна в тіні вдень ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1;
+    // при ambient 0.5 тінь «з'їдала» половину кольору, і фасади в сутінках ставали однаково темно-сірими.
+    const materialReal = { ambient: 0.75, diffuse: 0.6, shininess: 12, specularColor: [40, 42, 46] };
     // Реалістичний вигляд (вікна, кольори фасадів і дахів) — не в сценарії покриття, де колір — це результат аналізу
     const realism = state.realistic && state.coverageRadius == null ? 1 : 0;
     const night = Math.round(daylight(sunTimestamp(state.sunMinutes)).night * 20) / 20;
