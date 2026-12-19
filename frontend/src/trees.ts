@@ -209,7 +209,7 @@ export function treeCount() { return trees.length; }
 /** Шари дерев (листяні й хвойні); ті самі об'єкти, доки дерева не перераховано, — без повторного завантаження в GPU. */
 const TREE_PROPS = {
   sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
-  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.45, diffuse: 0.7, shininess: 4, specularColor: [20, 24, 20] },
+  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.6, diffuse: 0.7, shininess: 4, specularColor: [20, 24, 20] },
 };
 
 export function treeLayers(): any[] {
