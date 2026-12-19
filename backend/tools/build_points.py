@@ -95,6 +95,18 @@ def encode(layer: dict[str, Any], features: list[dict], snapshot_at: str) -> dic
     }
 
 
+def _changed(path: Path, snap: dict[str, Any]) -> bool:
+    """Чи змінилися самі дані (без snapshot_at): нічне оновлення не робить порожніх комітів."""
+    if not path.exists():
+        return True
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return True
+    strip = lambda d: {k: v for k, v in d.items() if k != "snapshot_at"}  # noqa: E731
+    return strip(old) != strip(json.loads(json.dumps(snap, ensure_ascii=False)))
+
+
 async def build(ids: list[str]) -> None:
     cat = load_catalog()
     layers = [l for l in cat["layers"] if (l.get("snapshot") or {}).get("format") == "points"]
@@ -112,8 +124,11 @@ async def build(ids: list[str]) -> None:
         out = PUBLIC / layer["snapshot"]["url"]
         out.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
-        out.write_text(text, encoding="utf-8")
-        print(f"{layer['id']}: {snap['count']} точок, {len(text.encode()) // 1024} КБ → {out.relative_to(PUBLIC)}")
+        changed = _changed(out, snap)
+        if changed:
+            out.write_text(text, encoding="utf-8")
+        print(f"{layer['id']}: {snap['count']} точок, {len(text.encode()) // 1024} КБ → {out.relative_to(PUBLIC)}"
+              + ("" if changed else " (без змін)"))
 
 
 if __name__ == "__main__":

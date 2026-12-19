@@ -1,5 +1,6 @@
 # Нічне оновлення знімків відкритих даних двійника:
 #   * маршрути транспорту з ГІС Києва (tools/build_routes.py, ≈10 с);
+#   * точкові шари — укриття, зупинки, метро тощо (tools/build_points.py, ≈10 с);
 #   * знімки Порталу даних Києва для статичної версії (tools/export_static.py);
 #   * тайли будівель (tools/build_buildings.py, ≈5 хв) — лише вручну: архів ≈13 МБ, кожна зміна росте в історії git.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
@@ -42,6 +43,9 @@ jobs:
       - run: pip install -r requirements-tools.txt
       - name: Маршрути транспорту (ГІС Києва)
         run: python -m tools.build_routes
+      - name: Точкові шари (ГІС Києва, Портал даних)
+        continue-on-error: true   # недоступне джерело лишає старий знімок, решта оновлюється
+        run: python -m tools.build_points
       - name: Знімки Порталу даних Києва
         continue-on-error: true   # Портал недоступний — маршрути все одно оновлюються
         run: python -m tools.export_static ../frontend/public/static-data
