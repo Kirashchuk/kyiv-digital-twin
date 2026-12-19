@@ -48,6 +48,14 @@ export async function createMap(): Promise<maplibregl.Map> {
     hash: true,
     attributionControl: { compact: true },
   });
+  // deck.gl 9.4 (MapboxOverlay) з рельєфом читає висоту центру камери з map.transform.elevation — API MapLibre ≤5.
+  // У MapLibre 6 властивості transform немає: без цієї прокладки кожен кадр з увімкненим рельєфом падав з помилкою,
+  // і 3D-шари deck.gl переставали рухатися разом з картою.
+  if (!('transform' in map)) {
+    Object.defineProperty(map, 'transform', {
+      get: () => ({ elevation: map.getCenterElevation(), height: map.getCanvas().clientHeight }),
+    });
+  }
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
   await new Promise<void>((res) => map.once('load', () => res()));

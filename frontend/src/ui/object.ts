@@ -3,6 +3,7 @@ import type { PickingInfo } from '@deck.gl/core';
 import { api } from '../api';
 import { state, esc, modeBadge, toast } from '../state';
 import { appendStopRoutes } from './routes';
+import { describeLook, groundFor } from '../appearance';
 
 const REL: Record<string, string> = {
   nearest_shelter: 'Найближче укриття', nearest_heating_point: 'Пункт незламності', nearest_metro: 'Станція метро',
@@ -18,7 +19,7 @@ const ATTR: Record<string, string> = {
   type_building: 'Тип будівлі', owner: 'Власник / утримувач', type_ownership: 'Форма власності', working_time: 'Режим роботи',
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
-  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
+  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
   code1: 'Код зупинки (ГІС)', name_eng: 'Назва латиницею',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
 };
@@ -46,9 +47,13 @@ export async function showObject(layerId: string, info: PickingInfo) {
   if (layerId === 'buildings' && props.objectid != null) {
     // висота 3D-моделі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py)
     const height = {
-      height_3d: `${Math.round((props.h ?? (props.floors || 1) * 3) * 10) / 10} м · ${props.floors || 1} пов.`,
+      height_3d: `${Math.round((props.h || (props.floors || 1) * 3) * 10) / 10} м · ${props.floors || 1} пов.`,
       height_source: HEIGHT_SRC[props.src ?? 'gis'] ?? props.src,
-    };
+    } as Record<string, string>;
+    const look = describeLook(props.objectid, props.floors || 1);
+    if (look) height.look_3d = look;
+    const gr = groundFor(props.objectid);
+    if (gr) height.ground_3d = `${Math.round(gr[0] + gr[1])} м над рівнем моря (відкрита модель рельєфу ≈30 м)`;
     try {
       const r = await api.objectById('buildings', props.objectid);
       if (r.feature) { f = r.feature; props = { ...r.feature.properties }; geom = r.feature.geometry; }

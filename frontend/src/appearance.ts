@@ -142,6 +142,24 @@ export function lookFor(oid: number, floors: number): Look {
   return { wall, roof, win, seed: (h >>> 16) & 255 };
 }
 
+const CLASS_UK: Record<Cls, string> = {
+  unknown: 'не визначено', house: 'садибний будинок', apartment: 'багатоквартирний житловий', historic: 'історична забудова центру',
+  office: 'офісна / адміністративна', retail: 'торгівля й послуги', industrial: 'виробнича / склад', garage: 'гараж',
+  utility: 'інженерна споруда', school: 'освіта', medical: 'медицина', public: 'громадська / культура', religious: 'культова споруда',
+  transport: 'транспорт', wooden: "дерев'яна", metal: 'металева / тимчасова',
+};
+
+/** Пояснення для картки будівлі: як визначено її вигляд у реалістичному режимі. */
+export function describeLook(oid: number, floors: number): string | null {
+  if (!appearance) return null;
+  const code = appearance.codes[oid] ?? 0;
+  let cls: Cls = CLASSES[code & 31] ?? 'unknown';
+  const known = cls !== 'unknown';
+  if (!known) cls = guess(code >> 5, floors);
+  const osm = appearance.osm.has(oid) ? ' · кольори з OpenStreetMap' : '';
+  return `${CLASS_UK[cls]}${known ? ' (за ГІС Києва)' : ' (оцінка за розміром і поверховістю)'}${osm}`;
+}
+
 /**
  * Рельєф під будівлею (м, без перебільшення): [основа — найнижча точка землі під контуром, підйом центру над нею].
  * null — даних про рельєф немає.

@@ -4,8 +4,8 @@
 //   Windows навмисно вимикає HTTP-кеш браузера (cache: 'no-store'), тож без цього кешу тайли щоразу
 //   вантажилися б заново. Кеш скидається, коли змінюється знімок будівель (параметр t).
 // * збірка застосунку (/assets/*, з хешем у назві) — спершу кеш;
-// * сторінка, каталог і знімки (static-data, snapshots — маршрути й точкові шари, meta.json) — кеш одразу,
-//   оновлення у фоні.
+// * сторінка, каталог і знімки (static-data, snapshots — маршрути й точкові шари, meta.json, вигляд і рельєф
+//   будівель tiles/buildings/*.bin|json) — кеш одразу, оновлення у фоні.
 // Зовнішні джерела (ГІС Києва, Open-Meteo, підкладка) не кешуються — вони живі.
 const params = new URL(self.location.href).searchParams;
 const APP = `kdt-app-${params.get('v') || 'dev'}`;
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.endsWith('.pmtiles')) { event.respondWith(rangeCached(req)); return; }
   if (url.pathname.includes('/assets/')) { event.respondWith(cacheFirst(req)); return; }
   if (url.pathname.includes('/static-data/') || url.pathname.includes('/snapshots/') || url.pathname.endsWith('meta.json')
+      || (url.pathname.includes('/tiles/buildings/') && /\.(bin|json)$/.test(url.pathname))
       || req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
     event.respondWith(staleWhileRevalidate(req, event));
   }

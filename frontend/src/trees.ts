@@ -122,7 +122,7 @@ const CONIFER_MESH = coniferMesh();
 
 // ------------------------------------------------------------------ розсіювання
 let trees: Tree[] = [];
-let layersCache: any[] = [];
+let layersCache: Tree[][] = [];
 let version = 0;
 
 function scatter(map: maplibregl.Map): Tree[] {
@@ -207,16 +207,19 @@ export function initTrees(map: maplibregl.Map, rerender: () => void) {
 export function treeCount() { return trees.length; }
 
 /** Шари дерев (листяні й хвойні); ті самі об'єкти, доки дерева не перераховано, — без повторного завантаження в GPU. */
+const TREE_PROPS = {
+  sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
+  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.45, diffuse: 0.7, shininess: 4, specularColor: [20, 24, 20] },
+};
+
 export function treeLayers(): any[] {
   if (!trees.length) return [];
-  if (layersCache.length) return layersCache;
-  const common = {
-    sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
-    getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.45, diffuse: 0.7, shininess: 4, specularColor: [20, 24, 20] },
-  };
-  layersCache = [
-    new SimpleMeshLayer({ ...common, id: `trees-broadleaf-${version}`, data: trees.filter((t) => !t.con), mesh: BROADLEAF as any } as any),
-    new SimpleMeshLayer({ ...common, id: `trees-conifer-${version}`, data: trees.filter((t) => t.con), mesh: CONIFER_MESH as any } as any),
+  // Дані кешуються, а шари створюються щоразу: deck.gl не дозволяє повторно додати вже знятий екземпляр
+  // шару (після вимкнення реалістичного режиму чи сценарію покриття), тоді як новий опис з тими самими
+  // даними нічого не перераховує.
+  if (!layersCache.length) layersCache = [trees.filter((t) => !t.con), trees.filter((t) => t.con)];
+  return [
+    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-broadleaf-${version}`, data: layersCache[0], mesh: BROADLEAF as any } as any),
+    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-conifer-${version}`, data: layersCache[1], mesh: CONIFER_MESH as any } as any),
   ];
-  return layersCache;
 }
