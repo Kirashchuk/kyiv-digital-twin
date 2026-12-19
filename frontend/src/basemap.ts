@@ -11,7 +11,7 @@ export type Look = 'realistic' | 'analytic';
 const KEYS = [
   'ground', 'residential', 'industrial', 'park', 'grass', 'wood', 'cemetery', 'pitch', 'sand', 'wetland', 'water', 'waterLine',
   'paving', 'sidewalk', 'asphalt', 'asphaltMinor', 'service', 'path', 'bridge', 'marking', 'markingYellow', 'rail', 'railTie',
-  'tram', 'runway', 'label', 'labelHalo', 'labelWater', 'boundary', 'sky', 'horizon', 'fog',
+  'tram', 'runway', 'building', 'label', 'labelHalo', 'labelWater', 'boundary', 'sky', 'horizon', 'fog',
 ] as const;
 type Key = (typeof KEYS)[number];
 type Palette = Record<Key, string>;
@@ -21,7 +21,7 @@ const DAY: Palette = {
   cemetery: '#bfd0aa', pitch: '#94c27e', sand: '#e9ddb6', wetland: '#b7cfb6', water: '#6f9fc4', waterLine: '#6f9fc4',
   paving: '#d9d1c4', sidewalk: '#cbc7bf', asphalt: '#5f6368', asphaltMinor: '#74777b', service: '#85878a', path: '#d6ccbc',
   bridge: '#8d8f92', marking: '#f4f4f0', markingYellow: '#f2d45c', rail: '#7d7a76', railTie: '#5b534b', tram: '#6c6a67',
-  runway: '#9a9b9d', label: '#33373d', labelHalo: '#ffffff', labelWater: '#2f5f8a', boundary: '#8b8fa0',
+  runway: '#9a9b9d', building: '#cdc6bb', label: '#33373d', labelHalo: '#ffffff', labelWater: '#2f5f8a', boundary: '#8b8fa0',
   sky: '#8fbde6', horizon: '#dbe8f2', fog: '#e3ebf2',
 };
 const NIGHT: Palette = {
@@ -29,7 +29,7 @@ const NIGHT: Palette = {
   cemetery: '#1e2a22', pitch: '#1f3324', sand: '#2b2a25', wetland: '#1c2a25', water: '#0d1a2a', waterLine: '#0d1a2a',
   paving: '#2a2b2e', sidewalk: '#2c2e33', asphalt: '#2b2d31', asphaltMinor: '#2f3135', service: '#323438', path: '#2c2b2a',
   bridge: '#3a3c40', marking: '#9a9a90', markingYellow: '#a58f3e', rail: '#34322f', railTie: '#26221e', tram: '#3a3835',
-  runway: '#333538', label: '#c9d1dc', labelHalo: '#0d1118', labelWater: '#6f93b8', boundary: '#4b5263',
+  runway: '#333538', building: '#272c36', label: '#c9d1dc', labelHalo: '#0d1118', labelWater: '#6f93b8', boundary: '#4b5263',
   sky: '#0a1222', horizon: '#1f2a3d', fog: '#141b28',
 };
 const ANALYTIC: Palette = {
@@ -37,7 +37,7 @@ const ANALYTIC: Palette = {
   cemetery: '#0f1d1c', pitch: '#10211d', sand: '#1a1d22', wetland: '#0f1d1f', water: '#0b2036', waterLine: '#0b2036',
   paving: '#152033', sidewalk: '#131c2c', asphalt: '#1e293b', asphaltMinor: '#1a2434', service: '#172131', path: '#1a2333',
   bridge: '#243247', marking: '#1e293b', markingYellow: '#1e293b', rail: '#273349', railTie: '#1b2536', tram: '#22304a',
-  runway: '#1e293b', label: '#94a3b8', labelHalo: '#0b1220', labelWater: '#4a6c90', boundary: '#334155',
+  runway: '#1e293b', building: '#1c2638', label: '#94a3b8', labelHalo: '#0b1220', labelWater: '#4a6c90', boundary: '#334155',
   sky: '#0b1220', horizon: '#14203a', fog: '#0b1220',
 };
 
@@ -193,6 +193,9 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   add({ id: 'bridge-rail', type: 'line', ...S, 'source-layer': 'transportation', minzoom: 12,
     filter: ['all', F.line, F.bridge, F.cls('rail', 'transit')], paint: { 'line-width': meters(0.15, 0.6), 'line-gap-width': meters(1.5, 0.8) } }, { 'line-color': 'rail' });
 
+  // плоскі контури будівель — лише коли шар 3D-будівель вимкнено (map.ts, syncFlatBuildings)
+  fill('building-flat', 'building', ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false], 'building',
+    { minzoom: 13, layout: { visibility: 'none' } });
   add({ id: 'boundary', type: 'line', ...S, 'source-layer': 'boundary', filter: ['all', ['>=', ['get', 'admin_level'], 4], ['<=', ['get', 'admin_level'], 6]],
     paint: { 'line-width': 1, 'line-dasharray': [3, 2], 'line-opacity': 0.6 } }, { 'line-color': 'boundary' });
 
