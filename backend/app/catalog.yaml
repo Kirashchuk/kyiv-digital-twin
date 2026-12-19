@@ -143,6 +143,23 @@ layers:
     source_name: ГІС Києва, KYIV_API/transport_public (Зупинки)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/transport_public/FeatureServer/0
 
+  - id: routes
+    title: Маршрути наземного транспорту
+    domain: transport
+    connector: arcgis
+    mode: auto
+    snapshot:            # знімок усіх маршрутів (tools/build_routes.py), однаковий для локальної й статичної версій
+      url: snapshots/routes.json
+    # живий запит /api/layers/routes повертає сирі ділянки «зупинка → зупинка» (~12 тис.) — для звірки зі знімком
+    params:
+      service: Транспорт
+      layers: [4, 3, 2, 6, 5]
+      out_fields: [objectid, num_route, napryamok, napryamok2, order_, from_code1, to_code1]
+      max_features: 15000
+    style: { kind: routes }
+    source_name: ГІС Києва, KYIV_API/Транспорт (трамвай, тролейбус, автобус, маршрутне таксі, міська електричка)
+    source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Транспорт/MapServer
+
   - id: vehicles
     title: Транспорт у реальному часі
     domain: transport

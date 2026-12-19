@@ -9,6 +9,8 @@ export interface LayerMeta {
   id: string; title: string; domain: string; connector: string; mode: string;
   tiled?: boolean; min_zoom?: number; refresh_s?: number;
   vector_tiles?: { url: string; meta?: string; format?: 'pmtiles' | 'xyz'; tile_size?: number; minzoom: number; maxzoom: number };
+  /** Готовий знімок у frontend/public (однаковий для локальної і статичної версій), напр. маршрути. */
+  snapshot?: { url: string };
   style: Record<string, any>; source_name: string; source_url: string | null;
 }
 export interface Catalog { domains: { id: string; title: string }[]; layers: LayerMeta[] }

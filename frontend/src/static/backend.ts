@@ -293,6 +293,7 @@ export const staticApi = {
     const c = await fullCatalog();
     return Promise.all(c.layers.map(async (l: any) => {
       if (l.tiled) return { layer_id: l.id, title: l.title, mode_used: 'tiled', source_name: l.source_name, source_url: l.source_url };
+      if (l.snapshot) return { layer_id: l.id, title: l.title, mode_used: 'snapshot', synthetic: false, source_name: l.source_name, source_url: l.source_url };
       const r = await fetchLayer(l.id);
       return { layer_id: l.id, title: l.title, mode_used: r.mode_used, synthetic: r.synthetic, error: r.error, source_name: r.source_name, source_url: r.source_url };
     }));

@@ -72,3 +72,22 @@ dialog button.kd { width: 100%; padding: 10px; background: #fff; color: #111; fo
 .deck-tooltip { white-space: pre-line; font-size: 12px !important; background: #0f172a !important; border: 1px solid var(--line); border-radius: 8px; }
 #static-banner { position: absolute; left: 50%; transform: translateX(-50%); top: 64px; z-index: 3; font-size: 11.5px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; }
 #static-banner a { color: var(--accent); }
+#routes-panel { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
+.mode-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.mode-chips button { padding: 3px 7px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; }
+.mode-chips .count { color: var(--muted); font-size: 10.5px; }
+.mdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; flex: none; vertical-align: baseline; }
+#route-q { width: 100%; }
+.route-list { list-style: none; margin: 6px 0; padding: 0; max-height: 260px; overflow: auto; }
+.route-list li { padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.route-list li:hover, .route-list li.active { background: rgba(56,189,248,.15); }
+.route-list li .d { color: var(--muted); font-size: 11px; margin-left: 14px; }
+.route-legend { margin: 6px 0; }
+.ramp { display: flex; gap: 2px; margin-top: 4px; }
+.ramp span { flex: 1; font-size: 10.5px; color: var(--muted); text-align: center; }
+.ramp i { display: block; border-radius: 3px; margin: 6px 2px 3px; }
+table.num td { text-align: right; } table.num th { width: auto; }
+.rbtns { display: flex; flex-wrap: wrap; gap: 4px; }
+#right .rbtns button.rbtn { margin-top: 0; padding: 3px 8px; font-size: 11.5px; display: inline-flex; align-items: center; }
+ol.stops { margin: 4px 0; padding-left: 22px; } ol.stops li { cursor: pointer; padding: 1px 0; } ol.stops li:hover { color: var(--accent); }
+#right a, #left a, dialog a { color: var(--accent); }
