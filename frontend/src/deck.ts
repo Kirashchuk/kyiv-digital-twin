@@ -12,6 +12,7 @@ import mvtWorkerUrl from '@loaders.gl/mvt/mvt-worker.js?url';
 import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes';
+import { vehicleLayer, vehicleTooltip } from './vehicles';
 import { state, toast } from './state';
 
 type RGBA = [number, number, number, number];
@@ -28,7 +29,6 @@ const METRO: Record<string, RGBA> = {
 const LEASE: Record<string, RGBA> = {
   'Вільно': hex('#22c55e'), 'Виставлена на аукціон': hex('#f59e0b'), 'Укладений договір': hex('#64748b'),
 };
-const VEHICLE: Record<string, RGBA> = { tram: hex('#f97316'), trolleybus: hex('#06b6d4'), bus: hex('#a3e635'), other: hex('#e2e8f0') };
 
 function aqiColor(v: number): RGBA {
   // Європейський індекс якості повітря (EAQI): 0–20 добре … >100 дуже погано
@@ -152,6 +152,7 @@ export class DeckController {
     if (!p) return null;
     const id = info.layer?.id.split('-')[0];
     if (id === 'routes') { const t = routeTooltip(info.layer!.id, info.object); return t ? { text: t } : null; }
+    if (id === 'vehicles') return { text: `${vehicleTooltip(p)}${p._synthetic ? '\n(синтетичні дані)' : ''}` };
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
     const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${(p.shelter_distance_m ?? p.sd) != null ? ` · до укриття ${Math.round(p.shelter_distance_m ?? p.sd)} м` : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
@@ -229,9 +230,7 @@ export class DeckController {
           getFillColor: (f: any) => (meta.id === 'property_lease' ? LEASE[f.properties.status_object] ?? hex('#e2e8f0') : hex(s.color ?? '#e2e8f0')),
           getLineColor: [2, 6, 23, 220], lineWidthMinPixels: 1, stroked: true });
       case 'vehicles':
-        return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels', getRadius: 3.5,
-          getPosition: (f: any) => f.geometry.coordinates, getFillColor: (f: any) => VEHICLE[f.properties.kind] ?? VEHICLE.other,
-          transitions: { getPosition: 1500 } });
+        return vehicleLayer(meta, res);
       case 'grid':
         return [
           new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'meters', getRadius: 3800,

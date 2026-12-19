@@ -131,7 +131,7 @@ def g_vehicles(ctx: FetchContext, layer: dict) -> dict:
         ang = ang0 + speed * t / rad
         kind = r.choice(["tram", "trolleybus", "bus", "bus"])
         feats.append(_point(CENTER[0] + math.cos(ang) * rad * 1.55, CENTER[1] + math.sin(ang) * rad,
-                            label=str(r.randint(1, 120)), kind=kind,
+                            id=f"stub{i}", label=str(r.randint(1, 120)), kind=kind,
                             bearing=(math.degrees(-ang) + (90 if speed > 0 else -90)) % 360,
                             speed_ms=round(r.uniform(2, 14), 1), timestamp=int(t), _layer="vehicles"))
     return _fc(feats)

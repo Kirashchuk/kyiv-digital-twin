@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from ..config import settings
+from .alerts import AlertsInUaConnector
 from .arcgis import ArcGISConnector
 from .base import Connector, FetchContext
 from .ckan import CkanConnector
@@ -28,6 +29,7 @@ class ParticipationConnector(Connector):
 
 
 CONNECTORS: dict[str, type[Connector]] = {
+    "alerts_in_ua": AlertsInUaConnector,
     "arcgis": ArcGISConnector,
     "ckan": CkanConnector,
     "openmeteo": OpenMeteoConnector,

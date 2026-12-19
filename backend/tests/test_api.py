@@ -66,6 +66,35 @@ def test_routes_snapshot_file_is_consistent():
     assert breaks == snap["totals"]["chain_breaks"] < 20
 
 
+def test_air_alert_without_token_is_stub(client, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config.settings, "alerts_in_ua_token", None)
+    monkeypatch.setattr(config.settings, "force_stub", False)
+    r = client.get("/api/layers/air_alert").json()
+    assert r["mode_used"] == "stub" and r["synthetic"] is True and "active" in r["data"]
+
+
+def test_air_alert_with_token(monkeypatch):
+    import asyncio
+    import httpx
+    from app import config
+    from app.cache import cache
+    from app.connectors.registry import connector_for
+    monkeypatch.setattr(config.settings, "alerts_in_ua_token", "t0k")
+    monkeypatch.setattr(config.settings, "force_stub", False)
+    cache.clear()
+    seen = {}
+
+    def handler(request: httpx.Request):
+        seen["auth"], seen["url"] = request.headers["Authorization"], str(request.url)
+        return httpx.Response(200, json="A")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    res = asyncio.run(connector_for("air_alert").fetch(__import__("app.connectors.base", fromlist=["FetchContext"]).FetchContext()))
+    assert res.mode_used == "live" and res.data["active"] is True and res.data["status"] == "A"
+    assert seen["auth"] == "Bearer t0k" and seen["url"].endswith("/active_air_raid_alerts/31.json")
+
+
 def test_geocode_where_is_safe_and_formatted():
     from app.geocode import build_where
     assert build_where("Хрещатик 22") == "UPPER(full_addr) LIKE UPPER('%Хрещатик, 22%')"

@@ -105,12 +105,15 @@ layers:
   - id: air_alert
     title: Стан повітряної тривоги
     domain: resilience
-    connector: stub
-    mode: stub
-    params: { generator: air_alert }
+    # alerts.in.ua (м. Київ): потрібен токен — змінна KDT_ALERTS_IN_UA_TOKEN для API-шлюзу. Без токена — заглушка.
+    # На сайті (без сервера) токен не можна віддавати в браузер — потрібен проксі (поки не підключено).
+    connector: alerts_in_ua
+    mode: auto
+    refresh_s: 60
+    params: { uid: 31, generator: air_alert }
     style: { kind: status }
-    source_name: Портал даних Києва, airAlertState (потрібна реєстрація) — поки заглушка
-    source_url: https://data.kyivcity.gov.ua/dataset/statystyka-povitrianykh-tryvoh-u-misti-kyievi
+    source_name: alerts.in.ua, м. Київ (потрібен токен; без нього — заглушка)
+    source_url: https://devs.alerts.in.ua/
 
   # ---------- Транспорт ----------
   - id: metro_lines

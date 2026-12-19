@@ -87,6 +87,6 @@ export function renderStatusChips() {
   const ael = document.getElementById('air-alert')!;
   if (a?.data) {
     ael.className = `chip ${a.data.active ? 'alert' : 'calm'}`;
-    ael.innerHTML = `${a.data.active ? 'Повітряна тривога' : 'Тривоги немає'} ${modeBadge(a.mode_used, a.synthetic)}`;
+    ael.innerHTML = `${a.data.active ? 'Повітряна тривога' : a.data.partial ? 'Тривога в частині області' : 'Тривоги немає'} ${modeBadge(a.mode_used, a.synthetic)}`;
   }
 }

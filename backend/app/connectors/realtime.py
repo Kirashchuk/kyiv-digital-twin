@@ -54,6 +54,9 @@ class RealtimeVehiclesConnector(Connector):
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
                 "properties": {
+                    # стабільний id — для плавного руху між оновленнями (інтерполяція по кожній одиниці)
+                    "id": (v.get("vehicle") or {}).get("id") or ent.get("id"),
+                    "route": route or None,
                     "label": (v.get("vehicle") or {}).get("label") or v.get("label"),
                     "kind": KIND.get(route[:1], "other"),
                     "bearing": pos.get("bearing"),
