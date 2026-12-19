@@ -6,7 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
 maplibregl.setWorkerUrl(workerUrl);
-import { state } from './state';
+import { state, terrainExaggeration } from './state';
 import { applyLook, buildStyle } from './basemap';
 import { daylight, sunTimestamp } from './sun';
 
@@ -60,7 +60,10 @@ export async function createMap(): Promise<maplibregl.Map> {
 }
 
 export function setTerrain(map: maplibregl.Map, on: boolean) {
-  map.setTerrain(on ? { source: 'dem', exaggeration: 1.6 } : null);
+  const cur = map.getTerrain();
+  const exaggeration = terrainExaggeration();
+  if (on && cur?.exaggeration !== exaggeration) map.setTerrain({ source: 'dem', exaggeration });
+  else if (!on && cur) map.setTerrain(null);
   if (on && !map.getLayer('hillshade')) {
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem',
       paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#020617' } }, map.getLayer('path') ? 'path' : undefined);

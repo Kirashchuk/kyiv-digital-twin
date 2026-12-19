@@ -64,6 +64,8 @@ const WINDOWS: Record<Cls, number> = {
 
 export interface Appearance {
   codes: Uint8Array;                                   // objectid → клас | (розмір сліду << 5)
+  ground: Uint8Array | null;                           // objectid → [основа, підйом центру] (рельєф, ground.bin)
+  groundScale: [number, number, number];               // зсув і кроки кодів рельєфу, м
   osm: Map<number, [RGB | null, RGB | null, string]>;  // справжні кольори фасаду й даху з OSM
   counts: Record<string, number>;
   osmCount: number;
@@ -77,16 +79,19 @@ export function loadAppearance(): Promise<Appearance | null> {
   pending ??= (async () => {
     const base = `${import.meta.env.BASE_URL}tiles/buildings/`;
     try {
-      const [bin, meta] = await Promise.all([
+      const [bin, meta, ground] = await Promise.all([
         fetch(`${base}appearance.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
         fetch(`${base}appearance.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))),
+        fetch(`${base}ground.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
       ]);
       const osm = new Map<number, [RGB | null, RGB | null, string]>();
       for (const [k, v] of Object.entries<string>(meta.osm ?? {})) {
         const [w, r, s] = v.split(',');
         osm.set(+k, [w ? hex(w) : null, r ? hex(r) : null, s ?? '']);
       }
-      appearance = { codes: new Uint8Array(bin), osm, counts: meta.class_counts ?? {}, osmCount: osm.size };
+      const g = meta.ground ?? {};
+      appearance = { codes: new Uint8Array(bin), osm, counts: meta.class_counts ?? {}, osmCount: osm.size,
+        ground: ground ? new Uint8Array(ground) : null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);
       appearance = null;
@@ -135,4 +140,15 @@ export function lookFor(oid: number, floors: number): Look {
     if (o[1]) roof = o[1];
   }
   return { wall, roof, win, seed: (h >>> 16) & 255 };
+}
+
+/**
+ * Рельєф під будівлею (м, без перебільшення): [основа — найнижча точка землі під контуром, підйом центру над нею].
+ * null — даних про рельєф немає.
+ */
+export function groundFor(oid: number): [number, number] | null {
+  const g = appearance?.ground;
+  if (!g || 2 * oid + 1 >= g.length) return null;
+  const [off, step, extraStep] = appearance!.groundScale;
+  return [off + g[2 * oid] * step, g[2 * oid + 1] * extraStep];
 }

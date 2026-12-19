@@ -13,9 +13,9 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
-import { state, toast } from './state';
+import { state, terrainExaggeration, toast } from './state';
 import { BuildingLayer } from './building-layer';
-import { loadAppearance, lookFor } from './appearance';
+import { groundFor, loadAppearance, lookFor } from './appearance';
 import { daylight, sunTimestamp } from './sun';
 
 export { sunTimestamp };
@@ -68,8 +68,11 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
   const wall = new Uint8Array(n * 4);
   const roof = new Uint8Array(n * 4);
   const style = new Uint8Array(n * 4);
+  const ground = new Float32Array(n);  // рельєф: основа стін, м (ground.bin)
+  const lift = new Float32Array(n);    // на скільки центр будівлі вищий за основу, м
   let lastOid = -1;
   let look = lookFor(0, 1);
+  let gr = groundFor(0);
   for (let i = 0; i < n; i++) {
     const f = (floors && floors[i]) || 1;
     const hv = h ? h[i] : 0;
@@ -78,7 +81,8 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
     const k = i * 4;
     color[k] = c[0]; color[k + 1] = c[1]; color[k + 2] = c[2]; color[k + 3] = c[3];
     const oid = oids ? oids[i] : 0;
-    if (oid !== lastOid) { look = lookFor(oid, f); lastOid = oid; }
+    if (oid !== lastOid) { look = lookFor(oid, f); gr = groundFor(oid); lastOid = oid; }
+    if (gr) { ground[i] = gr[0]; lift[i] = gr[1]; }
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
     style[k] = look.win; style[k + 1] = look.seed;
@@ -99,7 +103,35 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
     } as Record<string, any>,
   };
   const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
-  return { analytic: withColor(color), realistic: withColor(wall) };
+  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, positions: pg.positions };
+}
+
+/**
+ * Будівлі на рельєфі (коли ввімкнено «Рельєф»): основа стін — на найнижчій точці землі під контуром,
+ * стіни подовжено на підйом центру, щоб дах лишався на своїй висоті. Множник — той самий, що в рельєфу карти.
+ * Масиви рахуються раз на тайл, варіант кольорів і множник.
+ */
+function onTerrain(tile: any, data: any, exaggeration: number) {
+  if (!exaggeration) return data;
+  const cache = (tile._terr ??= new Map<any, any>());
+  const key = `${exaggeration}`;
+  let t = cache.get(key);
+  if (!t) {
+    const { ground, lift, positions } = tile.solid;
+    const src = positions.value, size = positions.size;
+    const n = src.length / size;
+    const pos = new Float64Array(n * 3);
+    const elev = new Float32Array(n);
+    const base = tile.solid.analytic.attributes.getElevation.value;
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = src[i * size]; pos[i * 3 + 1] = src[i * size + 1]; pos[i * 3 + 2] = ground[i] * exaggeration;
+      elev[i] = base[i] + lift[i] * exaggeration;
+    }
+    t = { getPolygon: { size: 3, value: pos }, getElevation: { size: 1, value: elev } };
+    cache.clear();
+    cache.set(key, t);
+  }
+  return { ...data, attributes: { ...data.attributes, ...t } };
 }
 
 const COVERED: RGBA = [34, 197, 94, 215];
@@ -358,6 +390,7 @@ export class DeckController {
     // Реалістичний вигляд (вікна, кольори фасадів і дахів) — не в сценарії покриття, де колір — це результат аналізу
     const realism = state.realistic && state.coverageRadius == null ? 1 : 0;
     const night = Math.round(daylight(sunTimestamp(state.sunMinutes)).night * 20) / 20;
+    const terrainX = state.terrain ? terrainExaggeration() : 0;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
     const mvt = (index: any) => ({
       mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
@@ -399,12 +432,12 @@ export class DeckController {
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
-      updateTriggers: { renderSubLayers: [state.coverageRadius, state.realistic, night] },
+      updateTriggers: { renderSubLayers: [state.coverageRadius, state.realistic, night, terrainX] },
       renderSubLayers: (props: any) => (props.data?.solid ? new BuildingLayer({
         ...props,
         id: `${props.id}-solid`,
-        data: state.coverageRadius != null ? coverageData(props.data, state.coverageRadius)
-          : state.realistic ? props.data.solid.realistic : props.data.solid.analytic,
+        data: onTerrain(props.data, state.coverageRadius != null ? coverageData(props.data, state.coverageRadius)
+          : state.realistic ? props.data.solid.realistic : props.data.solid.analytic, terrainX),
         binary: props.data.binary,
         _normalize: false,
         // Порядок обходу кілець, з яким нормалі стін дивляться назовні: перевірено за сонцем — освітлені південні

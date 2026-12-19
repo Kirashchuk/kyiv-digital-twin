@@ -3,6 +3,9 @@ import type { Catalog, LayerResult, User } from './api';
 
 type Listener = () => void;
 
+/** Перебільшення рельєфу: у реалістичному вигляді — справжні висоти, в аналітичному — підсилений рельєф. */
+export const terrainExaggeration = () => (state.realistic ? 1 : 1.6);
+
 export const state = {
   catalog: null as Catalog | null,
   enabled: new Set<string>(['districts', 'buildings', 'shelters', 'metro_lines', 'metro_stations', 'proposals']),

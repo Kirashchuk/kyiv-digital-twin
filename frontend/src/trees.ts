@@ -6,7 +6,7 @@
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type * as maplibregl from 'maplibre-gl';
 
-type Tree = { p: [number, number]; s: number; h: number; c: [number, number, number]; con: boolean };
+type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean };
 
 const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
 const KY = 110540;
@@ -16,10 +16,10 @@ const MIN_ZOOM = 14.5;
 
 /** Крок сітки, м, і частка хвойних — за типом зелені. */
 const KINDS = {
-  wood: { cell: 8.5, conifer: 0.35 },
-  park: { cell: 13, conifer: 0.12 },
-  cemetery: { cell: 12, conifer: 0.25 },
-  grass: { cell: 38, conifer: 0.1 },
+  wood: { cell: 11, conifer: 0.35 },
+  park: { cell: 15, conifer: 0.12 },
+  cemetery: { cell: 14, conifer: 0.25 },
+  grass: { cell: 40, conifer: 0.1 },
 } as const;
 type Kind = keyof typeof KINDS;
 
@@ -141,6 +141,7 @@ function scatter(map: maplibregl.Map): Tree[] {
   ];
   const seen = new Set<string>();
   const out: Tree[] = [];
+  const onTerrain = !!map.getTerrain(); // з рельєфом — дерево на поверхні землі (висота вже з перебільшенням)
   for (const [kind, feats] of groups) {
     const { cell, conifer } = KINDS[kind];
     const k = Object.keys(KINDS).indexOf(kind);
@@ -168,9 +169,9 @@ function scatter(map: maplibregl.Map): Tree[] {
             seen.add(key);
             const r3 = hash2(ix + 7, iy - 3, k + 5);
             const con = r3 < conifer;
-            const h = con ? 14 + 12 * r1 : 9 + 11 * r2;
+            const h = con ? 13 + 10 * r1 : 8 + 9 * r2;
             const pal = con ? CONIFER : GREENS;
-            out.push({ p: [lng, lat], h, s: con ? h * 0.9 : h * (0.85 + 0.35 * r3), c: pal[Math.floor(r1 * 997) % pal.length], con });
+            out.push({ p: [lng, lat, onTerrain ? map.queryTerrainElevation([lng, lat]) ?? 0 : 0], h, s: con ? h * 0.75 : h * (0.7 + 0.25 * r3), c: pal[Math.floor(r1 * 997) % pal.length], con });
           }
         }
       }
@@ -198,7 +199,8 @@ export function initTrees(map: maplibregl.Map, rerender: () => void) {
     }, 250);
   };
   map.on('moveend', update);
-  map.on('sourcedata', (e: any) => { if (e.sourceId === 'openmaptiles' && e.isSourceLoaded && e.tile) update(); });
+  map.on('sourcedata', (e: any) => { if ((e.sourceId === 'openmaptiles' || (e.sourceId === 'dem' && map.getTerrain())) && e.isSourceLoaded && e.tile) update(); });
+  map.on('terrain', update);
   update();
 }
 

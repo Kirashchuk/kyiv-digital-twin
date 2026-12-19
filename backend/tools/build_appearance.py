@@ -15,11 +15,18 @@
 тож файл не залежить від тайлів і не потребує їх перебудови. Колір, вікна й дах будівлі браузер виводить
 з класу, розміру й поверховості (frontend/src/appearance.ts).
 
+Рельєф під кожною будівлею — `ground.bin`: два байти на objectid. Висоти землі беруться з відкритої
+цифрової моделі рельєфу Mapzen Terrarium (AWS Open Data; SRTM та інші радарні й лідарні зйомки), тієї самої,
+що й шар «Рельєф» карти, з білінійною інтерполяцією в центрі будівлі та у вершинах її контуру:
+* байт 0 — найнижча точка землі під контуром: 80 м + код × 0,5 м (основа стін, щоб на схилі будинок не «висів»);
+* байт 1 — на скільки центр будівлі вищий за цю точку: код × 0,25 м (додається до висоти стін, щоб дах
+  лишався на своїй висоті над землею в центрі).
+
 Якщо доступний OpenStreetMap (Overpass), додаються справжні кольори фасаду й даху (`building:colour`,
 `roof:colour`), матеріал (`building:material`) і форма даху (`roof:shape`): центр OSM-будівлі
 зіставляється з найближчим центром будівлі ГІС (до 20 м) і пишеться в `appearance.json`.
 
-Запуск: .venv/bin/python -m tools.build_appearance [--no-osm]
+Запуск: .venv/bin/python -m tools.build_appearance [--no-osm] [--no-ground]
 Дані OSM: © учасники OpenStreetMap, ліцензія ODbL.
 """
 from __future__ import annotations
@@ -33,6 +40,8 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+
+import io
 
 import httpx
 import numpy as np
@@ -97,13 +106,17 @@ MATERIAL = {  # building:material → колір фасаду, якщо колі
 }
 ROOF_MATERIAL = {"metal": "8a9096", "roof_tiles": "a24d36", "tar_paper": "4a4c50", "concrete": "9a9a96",
                  "slate": "55595f", "copper": "5c9a86", "gravel": "8c8a84", "glass": "7a95a8", "grass": "6f8f52"}
+DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+DEM_Z = 13                      # ≈12 м на піксель у Києві; вихідні дані ~30 м, тож z14 не додає точності
+GROUND_OFFSET_M, GROUND_STEP_M, EXTRA_STEP_M = 80.0, 0.5, 0.25
 ROOF_SHAPES = ["flat", "gabled", "hipped", "pyramidal", "dome", "onion", "skillion", "mansard", "round"]
 
 
 # ------------------------------------------------------------------ ГІС Києва
 async def _page(client: httpx.AsyncClient, sem: asyncio.Semaphore, offset: int) -> list[dict]:
     q = {
-        "where": "1=1", "outFields": ",".join(FIELDS), "orderByFields": "objectid", "returnGeometry": "false",
+        "where": "1=1", "outFields": ",".join(FIELDS), "orderByFields": "objectid", "returnGeometry": "true",
+        "maxAllowableOffset": 0.00002, "geometryPrecision": 6,  # контур спрощено до ~1,5 м — лише для рельєфу
         "returnCentroid": "true", "outSR": 4326, "f": "json", "resultOffset": offset, "resultRecordCount": PAGE,
     }
     async with sem:
@@ -137,6 +150,8 @@ async def download() -> list[dict]:
             a = f["attributes"]
             c = f.get("centroid") or {}
             a["lon"], a["lat"] = c.get("x"), c.get("y")
+            rings = (f.get("geometry") or {}).get("rings") or []
+            a["ring"] = rings[0] if rings else []
             rows[int(a["objectid"])] = a
     print(f"Отримано {len(rows)} будівель за {time.time() - t:.0f} с")
     return list(rows.values())
@@ -177,6 +192,89 @@ def classify(a: dict) -> str:
 
 def area_bucket(area: float) -> int:
     return int(np.searchsorted(AREA_BUCKETS, area, side="right"))
+
+
+# ------------------------------------------------------------------ рельєф (Terrarium)
+def _tile_xy(lon: np.ndarray, lat: np.ndarray, z: int) -> tuple[np.ndarray, np.ndarray]:
+    """Глобальні пікселі (256 на тайл) у проєкції Web Mercator."""
+    n = 2**z * 256
+    x = (lon + 180.0) / 360.0 * n
+    la = np.radians(lat)
+    y = (1.0 - np.log(np.tan(la) + 1.0 / np.cos(la)) / math.pi) / 2.0 * n
+    return x, y
+
+
+def load_dem() -> tuple[np.ndarray, int, int]:
+    """Мозаїка висот (м) на межі Києва з тайлів Terrarium: (масив, x0, y0 у глобальних пікселях)."""
+    from PIL import Image
+
+    w, s, e, n = settings.kyiv_bbox
+    x0, y1 = _tile_xy(np.array([w]), np.array([s]), DEM_Z)
+    x1, y0 = _tile_xy(np.array([e]), np.array([n]), DEM_Z)
+    tx0, tx1, ty0, ty1 = int(x0[0] // 256), int(x1[0] // 256), int(y0[0] // 256), int(y1[0] // 256)
+    dem = np.zeros(((ty1 - ty0 + 1) * 256, (tx1 - tx0 + 1) * 256), dtype=np.float32)
+    t = time.time()
+    with httpx.Client(timeout=60) as client:
+        for ty in range(ty0, ty1 + 1):
+            for tx in range(tx0, tx1 + 1):
+                for attempt in range(3):
+                    try:
+                        r = client.get(DEM_URL.format(z=DEM_Z, x=tx, y=ty))
+                        r.raise_for_status()
+                        break
+                    except Exception:  # noqa: BLE001
+                        if attempt == 2:
+                            raise
+                        time.sleep(2)
+                rgb = np.asarray(Image.open(io.BytesIO(r.content)).convert("RGB"), dtype=np.float32)
+                h = rgb[..., 0] * 256 + rgb[..., 1] + rgb[..., 2] / 256 - 32768
+                dem[(ty - ty0) * 256:(ty - ty0 + 1) * 256, (tx - tx0) * 256:(tx - tx0 + 1) * 256] = h
+    print(f"Рельєф: {(tx1 - tx0 + 1) * (ty1 - ty0 + 1)} тайлів Terrarium z{DEM_Z} за {time.time() - t:.0f} с, "
+          f"висоти {dem.min():.0f}…{dem.max():.0f} м")
+    return dem, tx0 * 256, ty0 * 256
+
+
+def sample_dem(dem: np.ndarray, x0: int, y0: int, lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """Білінійна інтерполяція висоти в точках (як у шарі рельєфу MapLibre)."""
+    x, y = _tile_xy(lon, lat, DEM_Z)
+    x = np.clip(x - x0 - 0.5, 0, dem.shape[1] - 1.001)
+    y = np.clip(y - y0 - 0.5, 0, dem.shape[0] - 1.001)
+    ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - ix, y - iy
+    a, b = dem[iy, ix], dem[iy, ix + 1]
+    c, d = dem[iy + 1, ix], dem[iy + 1, ix + 1]
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+def ground_codes(rows: list[dict], max_id: int) -> tuple[np.ndarray, dict]:
+    """[основа, підйом центру] на objectid (див. опис модуля) і зведення для паспорта."""
+    dem, x0, y0 = load_dem()
+    codes = np.zeros((max_id + 1, 2), dtype=np.uint8)
+    bases, extras = [], []
+    for r in rows:
+        if r.get("lon") is None:
+            continue
+        ring = r.get("ring") or []
+        step = max(1, len(ring) // 24)
+        pts = [(r["lon"], r["lat"])] + [tuple(p[:2]) for p in ring[::step]]
+        lon = np.array([p[0] for p in pts]); lat = np.array([p[1] for p in pts])
+        h = sample_dem(dem, x0, y0, lon, lat)
+        base, extra = float(h.min()), float(h[0] - h.min())
+        oid = int(r["objectid"])
+        codes[oid, 0] = int(np.clip(round((base - GROUND_OFFSET_M) / GROUND_STEP_M), 0, 255))
+        codes[oid, 1] = int(np.clip(round(extra / EXTRA_STEP_M), 0, 255))
+        bases.append(base); extras.append(extra)
+    b, e = np.array(bases), np.array(extras)
+    rep = {
+        "source": f"Mapzen Terrarium (AWS Open Data: SRTM, інші радарні й лідарні зйомки), z{DEM_Z}, білінійно",
+        "offset_m": GROUND_OFFSET_M, "step_m": GROUND_STEP_M, "extra_step_m": EXTRA_STEP_M,
+        "base_min_m": round(float(b.min()), 1), "base_max_m": round(float(b.max()), 1),
+        "slope_extra_p95_m": round(float(np.percentile(e, 95)), 1),
+        "clipped": int(((b - GROUND_OFFSET_M) / GROUND_STEP_M > 255).sum() + (b < GROUND_OFFSET_M).sum()),
+    }
+    print(f"Рельєф під будівлями: {rep['base_min_m']}…{rep['base_max_m']} м, підйом на схилі (95-й процентиль) "
+          f"{rep['slope_extra_p95_m']} м, поза діапазоном коду: {rep['clipped']}")
+    return codes, rep
 
 
 # ------------------------------------------------------------------ OpenStreetMap (необов'язково)
@@ -248,6 +346,7 @@ def osm_overrides(rows: list[dict], els: list[dict]) -> dict[str, str]:
 # ------------------------------------------------------------------ запуск
 def main() -> None:
     use_osm = "--no-osm" not in sys.argv
+    use_ground = "--no-ground" not in sys.argv
     rows = asyncio.run(download())
     max_id = max(int(r["objectid"]) for r in rows)
     codes = np.zeros(max_id + 1, dtype=np.uint8)
@@ -258,6 +357,10 @@ def main() -> None:
         codes[int(r["objectid"])] = CLS[cls] | (area_bucket(float(r.get("Shape__Area") or 0)) << 5)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "appearance.bin").write_bytes(codes.tobytes())
+    ground_rep = None
+    if use_ground:
+        gcodes, ground_rep = ground_codes(rows, max_id)
+        (OUT / "ground.bin").write_bytes(gcodes.tobytes())
     overrides: dict[str, str] = {}
     if use_osm:
         els = fetch_osm()
@@ -270,6 +373,7 @@ def main() -> None:
                   + ("; кольори фасадів і дахів © учасники OpenStreetMap (ODbL)" if overrides else ""),
         "count": len(rows), "max_objectid": max_id, "classes": CLASSES, "area_buckets_m2": AREA_BUCKETS,
         "class_counts": {k: counts.get(k, 0) for k in CLASSES},
+        "ground": ground_rep,
         "osm": overrides,
     }
     (OUT / "appearance.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
