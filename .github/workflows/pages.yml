@@ -5,8 +5,8 @@ name: GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ["frontend/**", "workers/**", ".github/workflows/pages.yml"]
-  workflow_dispatch:   # також запускає refresh-data.yml після оновлення знімків
+    paths: ["frontend/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,44 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # HTTPS-проксі живих даних (Cloudflare Worker, workers/realtime-proxy). Потрібні секрети репозиторію
-  # CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID (docs/REALTIME_PROXY.md); без них крок пропускається, і транспорт
-  # на сайті лишається РЕЗЕРВОМ. Необов'язковий секрет ALERTS_IN_UA_TOKEN вмикає живий стан тривоги.
-  worker:
-    runs-on: ubuntu-latest
-    outputs:
-      url: ${{ steps.deploy.outputs.url }}
-    defaults:
-      run:
-        working-directory: workers/realtime-proxy
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm test
-      - id: deploy
-        continue-on-error: true   # збій розгортання проксі не зупиняє публікацію сайту
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ALERTS_IN_UA_TOKEN: ${{ secrets.ALERTS_IN_UA_TOKEN }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::notice::Секретів Cloudflare немає — HTTPS-проксі не розгортається, транспорт на сайті лишається РЕЗЕРВОМ"
-            exit 0
-          fi
-          npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
-          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
-          if [ -n "$ALERTS_IN_UA_TOKEN" ]; then
-            printf '%s' "$ALERTS_IN_UA_TOKEN" | npx --yes wrangler@4 secret put ALERTS_IN_UA_TOKEN
-          fi
-          if [ -z "$url" ]; then echo "::warning::Не вдалося визначити адресу проксі з виводу wrangler"; exit 1; fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "::notice::HTTPS-проксі: $url"
-
   build:
-    needs: worker
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -69,9 +32,6 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build:static
-        env:
-          # адреса проксі з кроку worker; запасний варіант — змінна репозиторію REALTIME_PROXY_URL
-          VITE_REALTIME_PROXY: ${{ needs.worker.outputs.url || vars.REALTIME_PROXY_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

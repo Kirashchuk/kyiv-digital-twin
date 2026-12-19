@@ -7,8 +7,8 @@ import type { Catalog, LayerResult, User } from '../api';
 
 const BASE = `${import.meta.env.BASE_URL}static-data/`;
 /**
- * HTTPS-проксі живих даних (Cloudflare Worker, workers/realtime-proxy): адресу підставляє збірка сайту
- * (.github/workflows/pages.yml), коли проксі розгорнуто. Без нього транспорт і тривога — заглушки.
+ * HTTPS-проксі живих даних (Cloudflare Worker) — поки не підключено; код проксі збережено в гілці claude/realtime-proxy-cloudflare.
+ * Якщо збірці задати VITE_REALTIME_PROXY, транспорт і тривога братимуться з нього; без нього — заглушки.
  */
 const PROXY = String(import.meta.env.VITE_REALTIME_PROXY ?? '').replace(/\/+$/, '');
 const ARCGIS = 'https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API';

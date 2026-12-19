@@ -7,5 +7,3 @@ frontend/dist/
 .env
 frontend/dist-static/
 frontend/perf-out*/
-workers/**/.wrangler/
-workers/**/node_modules/
