@@ -48,6 +48,14 @@ npm run dev                                          # http://localhost:5173
 cd backend && .venv/bin/python -m tools.build_routes
 ```
 
+### Точкові шари (знімки)
+
+Укриття, бювети, пункти незламності, станції метро, зупинки, оренда й майданчики лежать у `frontend/public/snapshots/points/` (компактний формат `kdt-points/1` з датою) і однаково працюють у локальній і статичній версіях. Оновити (≈10 с, потрібен доступ до `gis.kyivcity.gov.ua` і Порталу даних):
+
+```bash
+cd backend && .venv/bin/python -m tools.build_points            # усі шари зі snapshot.format: points у catalog.yaml
+```
+
 ### 3D-будівлі (векторні тайли)
 
 Тайли всіх будівель лежать у `frontend/public/tiles/buildings/` і однаково працюють у локальній і статичній версіях. Оновити знімок (≈5 хв, потрібен доступ до `gis.kyivcity.gov.ua`):
@@ -57,7 +65,7 @@ cd backend && .venv/bin/pip install -r requirements-tools.txt
 .venv/bin/python -m tools.build_buildings --refresh
 ```
 
-Вимірювання швидкодії (Chrome або Edge): `cd frontend && node tools/perf.mjs http://localhost:5173/`.
+Вимірювання швидкодії (Chrome або Edge): `cd frontend && node tools/perf.mjs http://localhost:5173/` (`?aa=0` в адресі — без згладжування). Бюджет стартового JS (≤ 400 КБ gzip, перевіряється і перед публікацією на Pages): `npm run build:static && node tools/bundle_budget.mjs dist-static`.
 
 Тести: `cd backend && .venv/bin/python -m pytest` (офлайн); `KDT_LIVE_TESTS=1 KDT_FORCE_STUB=0 .venv/bin/python -m pytest -k live` — перевірка реальної ГІС Києва.
 

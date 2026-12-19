@@ -2,13 +2,12 @@
 //
 // Кожна ділянка — відрізок «зупинка → наступна зупинка», спільний для всіх маршрутів, що ним ідуть.
 // Тому мережу можна показати як інтенсивність: колір і товщина — скільки маршрутів проходить ділянкою.
-import type { Layer } from '@deck.gl/core';
-import { PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+// Без deck.gl: шари мережі — у routes-layers.ts (окремий фрагмент збірки разом з deck.gl).
 import type { LayerMeta } from './api';
 import { state } from './state';
 
-type RGBA = [number, number, number, number];
-const hex = (h: string, a = 255): RGBA => {
+export type RGBA = [number, number, number, number];
+export const hex = (h: string, a = 255): RGBA => {
   const n = parseInt(h.replace('#', ''), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
 };
@@ -34,8 +33,8 @@ export const DENSITY = [
   { label: '7–10', max: 10, color: '#9dc8f7', width: 4.5 },
   { label: '11+', max: Infinity, color: '#cce3fd', width: 6 },
 ];
-const densityClass = (c: number) => DENSITY.findIndex((d) => c <= d.max);
-const DENSITY_RGBA = DENSITY.map((d) => hex(d.color, 235));
+export const densityClass = (c: number) => DENSITY.findIndex((d) => c <= d.max);
+export const DENSITY_RGBA = DENSITY.map((d) => hex(d.color, 235));
 
 export interface Stop { idx: number; code: string; name: string; pos: [number, number] | null; groups: Set<string> }
 export interface Seg { idx: number; a: number; b: number; path: [number, number][]; len: number; groups: string[] }
@@ -176,7 +175,7 @@ export function searchRoutes(q: string, mode: string, limit = 60): { group: Rout
   return out.slice(0, limit);
 }
 
-// ------------------------------------------------------------------ шари deck.gl
+// ------------------------------------------------------------------ дані для шарів мережі
 const networkCache = new Map<string, { seg: Seg; count: number }[]>();
 /** Ділянки мережі з кількістю маршрутів обраного виду (або всіх). */
 export function network(mode: string) {
@@ -196,63 +195,4 @@ export function routeBounds(g: RouteGroup): [[number, number], [number, number]]
     x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   }
   return [[x0, y0], [x1, y1]];
-}
-
-export function routeLayers(): Layer[] {
-  if (!routes) return [];
-  const mode = state.routeMode;
-  const sel = state.routeSel ? routes.groups.get(state.routeSel) ?? null : null;
-  const modeColor = mode === 'all' ? null : hex(modeOf(mode).color, 235);
-  const layers: Layer[] = [new PathLayer({
-    id: 'routes',
-    data: network(mode),
-    getPath: (it: any) => it.seg.path,
-    widthUnits: 'pixels',
-    getWidth: (it: any) => DENSITY[densityClass(it.count)].width,
-    // з виділеним маршрутом решта мережі приглушена, щоб маршрут читався
-    getColor: (it: any) => {
-      const c = modeColor ?? DENSITY_RGBA[densityClass(it.count)];
-      return sel ? [c[0], c[1], c[2], 70] : c;
-    },
-    capRounded: true, jointRounded: true,
-    pickable: true, autoHighlight: true, highlightColor: [255, 255, 255, 110],
-    updateTriggers: { getColor: [mode, !!sel] },
-  } as any)];
-  if (!sel) return layers;
-
-  const col = hex(modeOf(sel.m).color);
-  const segIds = [...new Set(sel.dirs.flatMap((d) => d.s))];
-  const segs = segIds.map((i) => routes!.segs[i]);
-  const stopIds = new Set<number>();
-  for (const s of segs) { stopIds.add(s.a); stopIds.add(s.b); }
-  const stops = [...stopIds].map((i) => routes!.stops[i]).filter((s) => s.pos);
-  // підписи — лише кінцеві першого напрямку: у зворотному кінцеві часто сусідні (посадка/висадка) і підписи накладаються
-  const ends = [sel.dirs[0].a, sel.dirs[0].b].map((i) => routes!.stops[i]).filter((s) => s.pos);
-  layers.push(
-    // темна «обводка» під лінією маршруту — читається і над світлими ділянками мережі
-    new PathLayer({ id: 'routes-casing', data: segs, getPath: (s: Seg) => s.path, widthUnits: 'pixels', getWidth: 9,
-      getColor: [2, 6, 23, 230], capRounded: true, jointRounded: true, pickable: false } as any),
-    new PathLayer({ id: 'routes-sel', data: segs, getPath: (s: Seg) => s.path, widthUnits: 'pixels', getWidth: 5,
-      getColor: col, capRounded: true, jointRounded: true, pickable: true, updateTriggers: { getColor: [sel.key] } } as any),
-    new ScatterplotLayer({ id: 'routes-stops', data: stops, getPosition: (s: Stop) => s.pos!, radiusUnits: 'pixels', getRadius: 4,
-      getFillColor: [248, 250, 252, 255], stroked: true, lineWidthUnits: 'pixels', getLineWidth: 2, getLineColor: col,
-      pickable: true, updateTriggers: { getLineColor: [sel.key] } } as any),
-    new TextLayer({ id: 'routes-labels', data: ends, getPosition: (s: Stop) => s.pos!, getText: (s: Stop) => s.name,
-      characterSet: 'auto', fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif', fontWeight: 600, getSize: 13,
-      getColor: [248, 250, 252, 255], outlineWidth: 3, outlineColor: [2, 6, 23, 255], fontSettings: { sdf: true },
-      getPixelOffset: [0, -14], getTextAnchor: 'middle', getAlignmentBaseline: 'bottom', pickable: false } as any),
-  );
-  return layers;
-}
-
-/** Підказка при наведенні: ділянка мережі (скільки маршрутів і які), зупинка виділеного маршруту. */
-export function routeTooltip(layerId: string, obj: any): string | null {
-  if (!routes || !obj) return null;
-  if (layerId === 'routes-stops') return `${obj.name}\n${groupsSummary(obj.groups, 24)}`;
-  const seg: Seg = obj.seg ?? obj;
-  if (!seg?.groups) return null;
-  const s = routes.stops;
-  const count = obj.count ?? seg.groups.length;
-  const shown = state.routeMode === 'all' ? seg.groups : seg.groups.filter((k) => k.startsWith(`${state.routeMode}:`));
-  return `${s[seg.a].name} → ${s[seg.b].name}\nмаршрутів на ділянці: ${count}\n${groupsSummary(shown, 24)}`;
 }

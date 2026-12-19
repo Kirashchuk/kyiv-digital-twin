@@ -83,7 +83,22 @@ export function viewBbox(map: maplibregl.Map): number[] {
   return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => +v.toFixed(5));
 }
 
+/**
+ * Плоскі контури будівель підкладки (шар source-layer «building» з z12) лежать під 3D-будівлями і невидимі,
+ * але малюються щокадру: ховаємо їх, поки ввімкнено 3D-будівлі.
+ */
+let flatBuildingsShown: boolean | null = null;
+function syncFlatBuildings(map: maplibregl.Map) {
+  const show = !state.enabled.has('buildings');
+  if (show === flatBuildingsShown) return;
+  flatBuildingsShown = show;
+  for (const l of map.getStyle()?.layers ?? []) {
+    if ((l as any)['source-layer'] === 'building' && l.type === 'fill') map.setLayoutProperty(l.id, 'visibility', show ? 'visible' : 'none');
+  }
+}
+
 export function syncMapState(map: maplibregl.Map) {
   setTerrain(map, state.terrain);
   setFlood(map, state.floodLevel);
+  syncFlatBuildings(map);
 }

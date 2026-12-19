@@ -2,7 +2,7 @@
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { AmbientLight, DirectionalLight, LightingEffect, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
-import { TileLayer } from '@deck.gl/geo-layers';
+import { TileLayer, _Tileset2D as Tileset2D } from '@deck.gl/geo-layers';
 import { load, parse } from '@loaders.gl/core';
 import { PMTiles } from 'pmtiles';
 import { binaryToGeojson } from '@loaders.gl/gis';
@@ -11,7 +11,7 @@ import { MVTLoader } from '@loaders.gl/mvt';
 import mvtWorkerUrl from '@loaders.gl/mvt/mvt-worker.js?url';
 import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
-import { routeLayers, routeTooltip } from './routes';
+import { routeLayers, routeTooltip } from './routes-layers';
 import { state, toast } from './state';
 
 type RGBA = [number, number, number, number];
@@ -125,14 +125,43 @@ class BinaryTileLayer extends TileLayer<any> {
   }
 }
 
+/**
+ * Скасування запитів під час руху карти. deck.gl скасовує завантаження тайла, що вийшов з виду, лише коли
+ * одночасних запитів понад maxRequests (6); у решті випадків тайл довантажується і розбирається даремно —
+ * наприклад, під час перельоту до адреси з масштабу 12 на 16,5 або швидкого прокручування. Тут кожне оновлення
+ * виду скасовує всі завантаження тайлів, яких немає ні серед вибраних, ні серед показаних (заглушки для
+ * вибраних, що ще вантажаться, лишаються). Скасування доходить до мережі: PMTiles передає signal у fetch,
+ * а Service Worker — у свій запит.
+ */
+class ViewTileset extends Tileset2D {}
+(ViewTileset.prototype as any)._pruneRequests = function pruneRequests(this: any) {
+  for (const tile of this._cache.values()) {
+    if (tile.isLoading && !tile.isSelected && !tile.isVisible) tile.abort();
+  }
+};
+
+/**
+ * Згладжування країв (MSAA) — найдорожча частина кадру на вбудованій відеокарті: deck.gl малює у власне
+ * полотно вчетверо більше пікселів. Режими: `?aa=1` / `?aa=0` в адресі — примусово (для вимірювань);
+ * інакше — з пам'яті браузера (`kdt.aa`), а за замовчуванням увімкнено на звичайних екранах (на екранах
+ * зі щільністю пікселів ≥ 2 краї й так гладкі) і вимикається саме, якщо під час руху карти тримається < 40 FPS.
+ */
+const AA_KEY = 'kdt.aa';
+const aaForced = new URLSearchParams(location.search).get('aa');
+function initialAntialias() {
+  if (aaForced === '0' || aaForced === '1') return aaForced === '1';
+  return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 2;
+}
+
 export class DeckController {
   overlay: MapboxOverlay;
+  antialias = initialAntialias();
   private tick = 0;
   private effects: LightingEffect[] = [];
 
-  constructor(map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
-    this.overlay = new MapboxOverlay({ interleaved: false, layers: [], getTooltip: (info) => this.tooltip(info) });
-    map.addControl(this.overlay as any);
+  constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
+    this.overlay = this.createOverlay();
+    if (this.antialias && aaForced == null) this.watchFrameRate();
     // Власна обробка кліку. Обмеження deck.gl 9.4: з тінями (_SunLight._shadow) picking не повертає об'єктів,
     // тому режим тіней — окремий перемикач, а вибір об'єктів працює, коли тіні вимкнено.
     map.on('click', (e: maplibregl.MapMouseEvent) => {
@@ -145,6 +174,53 @@ export class DeckController {
       if (info?.layer?.id === 'routes') info = specific.find((h) => h.layer!.id !== 'routes' && !h.layer!.id.startsWith('buildings')) ?? info;
       if (info?.object && info.layer) onPick(info.layer.id.split('-')[0], info);
     });
+  }
+
+  private createOverlay() {
+    const overlay = new MapboxOverlay({
+      interleaved: false, layers: [], getTooltip: (info: PickingInfo) => this.tooltip(info),
+      // Без preserveDrawingBuffer браузер не копіює буфер кадру після кожного кадру (deck.gl вмикає його за
+      // замовчуванням; знімки екрана працюють і без нього).
+      deviceProps: { webgl: { preserveDrawingBuffer: false, antialias: this.antialias } },
+    } as any);
+    this.map.addControl(overlay as any);
+    return overlay;
+  }
+
+  /**
+   * Частота кадрів під час руху карти (обертання, панорамування, переліт), що почався з уже завантаженими
+   * тайлами будівель: два відрізки руху по ≥ 1,5 с поспіль нижче 40 FPS — вимикаємо згладжування
+   * і запам'ятовуємо це для браузера.
+   */
+  private watchFrameRate() {
+    const map = this.map;
+    let frames = 0, t0 = 0, slow = 0, settled = false;
+    const buildingsLoaded = () => (this.overlay as any)._deck?.layerManager?.getLayers().find((l: any) => l.id === 'buildings')?.isLoaded !== false;
+    const onRender = () => { frames++; };
+    const onStart = () => { frames = 0; t0 = performance.now(); settled = buildingsLoaded(); map.on('render', onRender); };
+    const onEnd = () => {
+      map.off('render', onRender);
+      const dt = (performance.now() - t0) / 1000;
+      if (dt < 1.5 || !settled || document.hidden) return;
+      const fps = frames / dt;
+      slow = fps < 40 ? slow + 1 : 0;
+      if (slow < 2) return;
+      map.off('movestart', onStart); map.off('moveend', onEnd);
+      localStorage.setItem(AA_KEY, 'off');
+      console.info(`Згладжування вимкнено: ${Math.round(fps)} FPS під час руху карти`);
+      this.setAntialias(false);
+    };
+    map.on('movestart', onStart);
+    map.on('moveend', onEnd);
+  }
+
+  /** Новий контекст WebGL з іншим згладжуванням (тайли беруться з кешу Service Worker і PMTiles, без мережі). */
+  setAntialias(on: boolean) {
+    if (on === this.antialias) return;
+    this.antialias = on;
+    this.map.removeControl(this.overlay as any);
+    this.overlay = this.createOverlay();
+    this.render();
   }
 
   private tooltip(info: PickingInfo) {
@@ -181,11 +257,13 @@ export class DeckController {
     const cat = state.catalog;
     if (!cat) return;
     const layers: Layer[] = [];
-    // «земля» для відкидання тіней
-    layers.push(new SolidPolygonLayer({
-      id: 'ground', data: [[[30.15, 50.15], [30.95, 50.15], [30.95, 50.65], [30.15, 50.65]]],
-      getPolygon: (d: any) => d, getFillColor: [0, 0, 0, 0], shadowEnabled: true, pickable: false,
-    } as any));
+    // «земля» для відкидання тіней — лише коли тіні ввімкнено: інакше це зайвий прохід на весь екран у кожному кадрі
+    if (state.shadows) {
+      layers.push(new SolidPolygonLayer({
+        id: 'ground', data: [[[30.15, 50.15], [30.95, 50.15], [30.95, 50.65], [30.15, 50.65]]],
+        getPolygon: (d: any) => d, getFillColor: [0, 0, 0, 0], shadowEnabled: true, pickable: false,
+      } as any));
+    }
 
     // Площинні й лінійні шари — під точковими: інакше лінії маршрутів на тій самій висоті перекривають
     // зупинки, укриття тощо і при наведенні, і при кліку.
@@ -224,10 +302,14 @@ export class DeckController {
           ? congestion(f.properties.congestion) : METRO[f.properties.num_route ?? f.properties.line] ?? hex('#e2e8f0'),
         lineWidthMinPixels: s.width ?? 2, lineCapRounded: true, lineJointRounded: true });
       case 'point':
-        return new GeoJsonLayer({ ...common, pointType: 'circle', pointRadiusUnits: 'pixels',
-          getPointRadius: (f: any) => (meta.id === 'proposals' ? 6 + Math.min(10, f.properties.votes ?? 0) : s.radius ?? 4),
+        // Одразу ScatterplotLayer з об'єктами (а не GeoJsonLayer з вкладеним шаром точок): на кадр — один шар
+        // замість двох, а вибір так само повертає GeoJSON-об'єкт для картки.
+        return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels',
+          getPosition: (f: any) => f.geometry.coordinates,
+          getRadius: (f: any) => (meta.id === 'proposals' ? 6 + Math.min(10, f.properties.votes ?? 0) : s.radius ?? 4),
           getFillColor: (f: any) => (meta.id === 'property_lease' ? LEASE[f.properties.status_object] ?? hex('#e2e8f0') : hex(s.color ?? '#e2e8f0')),
-          getLineColor: [2, 6, 23, 220], lineWidthMinPixels: 1, stroked: true });
+          getLineColor: [2, 6, 23, 220], lineWidthUnits: 'pixels', lineWidthMinPixels: 1, stroked: true,
+          updateTriggers: { getFillColor: [res.fetched_at], getRadius: [res.fetched_at] } });
       case 'vehicles':
         return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels', getRadius: 3.5,
           getPosition: (f: any) => f.geometry.coordinates, getFillColor: (f: any) => VEHICLE[f.properties.kind] ?? VEHICLE.other,
@@ -271,6 +353,10 @@ export class DeckController {
       extent: KYIV_EXTENT,
       tileSize: vt.tile_size ?? 512,
       maxCacheByteSize: 96 * 1024 * 1024,
+      TilesetClass: ViewTileset,
+      // Під час перельоту чи прокручування нові тайли з'являються щокадру: запити стартують, лише коли вид
+      // на 100 мс зупинився, тож проміжні масштаби не вантажаться взагалі.
+      debounceTime: 100,
       pickable: true,
       autoHighlight: true,
       highlightColor: [56, 189, 248, 200],
@@ -278,10 +364,13 @@ export class DeckController {
         let bin: any = null;
         if (archive) {
           const r = await archive.getZxy(index.z, index.x, index.y, signal);
+          if (signal?.aborted) return null; // тайл уже поза видом — не розбирати даремно у воркері
           bin = r?.data ? await parse(r.data, MVTLoader, mvt(index) as any) : null;
         } else if (tileUrl) {
           bin = await load(tileUrl, MVTLoader, { ...mvt(index), fetch: { signal } } as any);
         }
+        // підготовка до малювання йде на головному потоці (мс на тайл) — для скасованого тайла її пропускаємо
+        if (signal?.aborted) return null;
         // byteLength потрібен кешу тайлів (maxCacheByteSize); без нього deck.gl на кожен тайл пише помилку
         // в консоль разом з усіма даними тайла — це гальмує і тримає пам'ять.
         return bin ? { binary: bin, solid: toSolidPolygons(bin, mpf), byteLength: (bin.byteLength ?? 0) * 3 } : null;

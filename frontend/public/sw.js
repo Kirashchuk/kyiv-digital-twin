@@ -4,7 +4,8 @@
 //   Windows навмисно вимикає HTTP-кеш браузера (cache: 'no-store'), тож без цього кешу тайли щоразу
 //   вантажилися б заново. Кеш скидається, коли змінюється знімок будівель (параметр t).
 // * збірка застосунку (/assets/*, з хешем у назві) — спершу кеш;
-// * сторінка, каталог і знімки (static-data, snapshots, meta.json) — кеш одразу, оновлення у фоні.
+// * сторінка, каталог і знімки (static-data, snapshots — маршрути й точкові шари, meta.json) — кеш одразу,
+//   оновлення у фоні.
 // Зовнішні джерела (ГІС Києва, Open-Meteo, підкладка) не кешуються — вони живі.
 const params = new URL(self.location.href).searchParams;
 const APP = `kdt-app-${params.get('v') || 'dev'}`;
@@ -38,7 +39,8 @@ async function rangeCached(req) {
   const key = `${req.url.split('?')[0]}?range=${encodeURIComponent(range)}`;
   const hit = await cache.match(key);
   if (hit) return new Response(await hit.arrayBuffer(), { status: 206, headers: hit.headers });
-  const resp = await fetch(req.url, { headers: { range }, cache: 'no-store' });
+  // signal сторінки: тайл, що вийшов з виду під час руху карти, скасовується і в мережі, а не лише на сторінці
+  const resp = await fetch(req.url, { headers: { range }, cache: 'no-store', signal: req.signal });
   if (resp.status === 206) {
     const body = await resp.clone().arrayBuffer();
     const headers = new Headers({ 'content-length': String(body.byteLength) });
