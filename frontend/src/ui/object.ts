@@ -3,7 +3,7 @@ import type { PickingInfo } from '@deck.gl/core';
 import { api } from '../api';
 import { state, esc, modeBadge, toast } from '../state';
 import { appendStopRoutes } from './routes';
-import { describeLook, groundFor } from '../appearance';
+import { describeLook, describeRoof, groundFor, heightFor, roofShapeFor } from '../appearance';
 
 const REL: Record<string, string> = {
   nearest_shelter: 'Найближче укриття', nearest_heating_point: 'Пункт незламності', nearest_metro: 'Станція метро',
@@ -19,12 +19,13 @@ const ATTR: Record<string, string> = {
   type_building: 'Тип будівлі', owner: 'Власник / утримувач', type_ownership: 'Форма власності', working_time: 'Режим роботи',
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
-  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
+  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', roof_3d: 'Дах у 3D-моделі', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
   code1: 'Код зупинки (ГІС)', name_eng: 'Назва латиницею',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
 };
 const HEIGHT_SRC: Record<string, string> = {
-  gis: 'ГІС Києва (поверховість)', osm: 'OpenStreetMap (ГІС без поверховості)', est: 'оцінка за сусідніми будинками (немає в ГІС і OSM)',
+  gis: 'ГІС Києва (поверховість)', osm: 'OpenStreetMap (ГІС без поверховості)',
+  est: 'оцінка за сусідніми будинками, для великих — і за супутниковою моделлю GlobalBuildingAtlas (немає в ГІС і OSM)',
 };
 const HIDE = new Set(['id', 'creator', 'editor', 'creationdate', 'editdate', 'koatyy1', 'objectid', 'globalid', 'globalid_1', 'guid', 'rgb', 'Shape__Area', 'Shape__Length']);
 
@@ -45,12 +46,17 @@ export async function showObject(layerId: string, info: PickingInfo) {
   document.querySelector<HTMLButtonElement>('[data-tab=object]')!.click();
   tab.innerHTML = '<p class="hint">Збираю дані з джерел…</p>';
   if (layerId === 'buildings' && props.objectid != null) {
-    // висота 3D-моделі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py)
+    // висота 3D-моделі: поверховість ГІС → OpenStreetMap → оцінка (tools/heights.py); виміряна висота OSM — пріоритетна
+    const fl = props.floors || 1;
+    const pitched = roofShapeFor(props.objectid, fl)[0] !== 'flat';
+    const hm = Math.round(heightFor(fl, props.h || 0) * 10) / 10;
     const height = {
-      height_3d: `${Math.round((props.h || (props.floors || 1) * 3) * 10) / 10} м · ${props.floors || 1} пов.`,
+      height_3d: props.h > 0 ? `${hm} м (виміряна, OpenStreetMap) · ${fl} пов.` : `${hm} м${pitched ? ' до карниза' : ''} · ${fl} пов.`,
       height_source: HEIGHT_SRC[props.src ?? 'gis'] ?? props.src,
     } as Record<string, string>;
-    const look = describeLook(props.objectid, props.floors || 1);
+    const roof = describeRoof(props.objectid, fl);
+    if (roof) height.roof_3d = roof;
+    const look = describeLook(props.objectid, fl);
     if (look) height.look_3d = look;
     const gr = groundFor(props.objectid);
     if (gr) height.ground_3d = `${Math.round(gr[0] + gr[1])} м над рівнем моря (відкрита модель рельєфу ≈30 м)`;

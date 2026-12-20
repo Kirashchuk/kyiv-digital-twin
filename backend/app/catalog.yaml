@@ -61,8 +61,8 @@ layers:
       service: Адреси_полі
       layer: 0
       out_fields: [objectid, floors, buildst, buildmater, buildclass, buildchar, street_type_text, street_name, num_addr, district, groupname]
-    style: { kind: extrusion, color: "#94a3b8", height_field: floors, meters_per_floor: 3.0 }
-    source_name: ГІС Києва, KYIV_API/Адреси_полі (Будівлі), ~211 тис. об'єктів
+    style: { kind: extrusion, color: "#94a3b8", height_field: floors, meters_per_floor: 3.0 }  # статичні тайли: модель висоти — у meta.json
+    source_name: ГІС Києва, KYIV_API/Адреси_полі (Будівлі), ~211 тис. об'єктів; висоти й форми дахів — також OpenStreetMap (ODbL) і GlobalBuildingAtlas (TUM, CC BY-NC 4.0)
     source_url: https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API/Адреси_полі/FeatureServer/0
 
   # ---------- Стійкість ----------

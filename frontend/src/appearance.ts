@@ -62,11 +62,19 @@ const WINDOWS: Record<Cls, number> = {
   wooden: WIN.none, metal: WIN.none,
 };
 
+/** Частки форм дахів (назва → частка) для класу будівлі: усього і за смугами поверховості. */
+interface RoofDefaults { all: Record<string, number>; by_floors?: Record<string, Record<string, number>> }
+
+/** Висота за поверховістю: до minFloors — mpf на поверх, далі — відкалібрована лінійна модель (tools/heights.py). */
+export interface HeightModel { a: number; b: number; minFloors: number; mpf: number }
+
 export interface Appearance {
   codes: Uint8Array;                                   // objectid → клас | (розмір сліду << 5)
   ground: Uint8Array | null;                           // objectid → [основа, підйом центру] (рельєф, ground.bin)
   groundScale: [number, number, number];               // зсув і кроки кодів рельєфу, м
-  osm: Map<number, [RGB | null, RGB | null, string]>;  // справжні кольори фасаду й даху з OSM
+  osm: Map<number, [RGB | null, RGB | null, string]>;  // справжні кольори фасаду й даху і форма даху з OSM
+  roofDefaults: Record<string, RoofDefaults>;          // типові форми дахів за класом (з будівель, позначених в OSM)
+  heightModel: HeightModel | null;
   counts: Record<string, number>;
   osmCount: number;
 }
@@ -79,10 +87,11 @@ export function loadAppearance(): Promise<Appearance | null> {
   pending ??= (async () => {
     const base = `${import.meta.env.BASE_URL}tiles/buildings/`;
     try {
-      const [bin, meta, ground] = await Promise.all([
+      const [bin, meta, ground, tiles] = await Promise.all([
         fetch(`${base}appearance.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
         fetch(`${base}appearance.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))),
         fetch(`${base}ground.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+        fetch(`${base}meta.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
       ]);
       const osm = new Map<number, [RGB | null, RGB | null, string]>();
       for (const [k, v] of Object.entries<string>(meta.osm ?? {})) {
@@ -90,7 +99,10 @@ export function loadAppearance(): Promise<Appearance | null> {
         osm.set(+k, [w ? hex(w) : null, r ? hex(r) : null, s ?? '']);
       }
       const g = meta.ground ?? {};
+      const hm = tiles.heights?.model;
       appearance = { codes: new Uint8Array(bin), osm, counts: meta.class_counts ?? {}, osmCount: osm.size,
+        roofDefaults: meta.roof_defaults ?? {},
+        heightModel: hm?.a != null ? { a: hm.a, b: hm.b, minFloors: hm.min_floors ?? 3, mpf: hm.below_m_per_floor ?? 3 } : null,
         ground: ground ? new Uint8Array(ground) : null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);
@@ -119,13 +131,67 @@ function guess(bucket: number, floors: number): Cls {
 
 export interface Look { wall: RGB; roof: RGB; win: number; seed: number }
 
-/** Вигляд однієї будівлі. */
-export function lookFor(oid: number, floors: number): Look {
+/** Клас будівлі для вигляду: з ГІС, а без призначення — за розміром сліду й поверховістю. */
+function classOf(oid: number, floors: number): Cls {
   const code = appearance?.codes[oid] ?? 0;
   let cls: Cls = CLASSES[code & 31] ?? 'unknown';
-  const bucket = code >> 5;
-  if (cls === 'unknown') cls = guess(bucket, floors);
+  if (cls === 'unknown') cls = guess(code >> 5, floors);
   if (cls === 'historic' && floors > 8) cls = 'apartment';
+  return cls;
+}
+
+/**
+ * Висота будівлі в 3D-моделі, м: виміряна (OSM height, `h` у тайлі) або за поверховістю — до 2 поверхів 3 м
+ * на поверх, від 3 — модель, відкалібрована за виміряними висотами OSM (у meta.json тайлів). Для скатного даху
+ * це висота карниза: дах додається зверху (roofs.ts).
+ */
+export function heightFor(floors: number, h = 0): number {
+  if (h > 0) return h;
+  const f = Math.max(1, floors || 1);
+  const m = appearance?.heightModel;
+  if (!m) return f * 3;
+  return f >= m.minFloors ? Math.max(m.a + m.b * f, m.mpf * f * 0.85) : m.mpf * f;
+}
+
+/** Смуга поверховості для типових форм дахів (як floors_band у build_appearance.py). */
+const floorsBand = (f: number) => (f <= 2 ? '1' : f <= 5 ? '2' : f <= 8 ? '3' : '4');
+
+/** Класи без власної статистики в OSM (мало позначених дахів) — типові форми вручну. */
+const ROOF_FALLBACK: Partial<Record<Cls, Record<string, number>>> = {
+  religious: { gabled: 0.5, hipped: 0.3, pyramidal: 0.2 },
+  public: { hipped: 0.5, flat: 0.5 },
+  wooden: { gabled: 0.6, hipped: 0.4 },
+  metal: { flat: 0.6, gabled: 0.4 },
+};
+
+/**
+ * Форма даху будівлі: з OpenStreetMap (roof:shape), а якщо її немає — типова для класу й поверховості
+ * (частки з будівель того ж класу, позначених в OSM), вибрана стабільно за objectid. Великі сліди (від 4 000 м²)
+ * без позначки в OSM — пласкі. Повертає [назва форми, джерело: 'osm' | 'typical'].
+ */
+export function roofShapeFor(oid: number, floors: number): [string, 'osm' | 'typical'] {
+  const own = appearance?.osm.get(oid)?.[2];
+  if (own) return [own, 'osm'];
+  const code = appearance?.codes[oid] ?? 0;
+  if (code >> 5 >= 6) return ['flat', 'typical'];
+  const cls = classOf(oid, floors);
+  const d = appearance?.roofDefaults[cls];
+  const shares = d?.by_floors?.[floorsBand(floors)] ?? d?.all ?? ROOF_FALLBACK[cls];
+  if (!shares) return ['flat', 'typical'];
+  let u = (hash(oid ^ 0x5bd1e995) % 1000) / 1000;
+  let total = 0;
+  for (const v of Object.values(shares)) total += v;
+  u *= total;
+  for (const [k, v] of Object.entries(shares)) {
+    if (u < v) return [k, 'typical'];
+    u -= v;
+  }
+  return ['flat', 'typical'];
+}
+
+/** Вигляд однієї будівлі. */
+export function lookFor(oid: number, floors: number): Look {
+  const cls = classOf(oid, floors);
   const h = hash(oid);
   const walls = WALL[cls], roofs = ROOF[cls];
   let wall = walls[h % walls.length];
@@ -158,6 +224,19 @@ export function describeLook(oid: number, floors: number): string | null {
   if (!known) cls = guess(code >> 5, floors);
   const osm = appearance.osm.has(oid) ? ' · кольори з OpenStreetMap' : '';
   return `${CLASS_UK[cls]}${known ? ' (за ГІС Києва)' : ' (оцінка за розміром і поверховістю)'}${osm}`;
+}
+
+const ROOF_UK: Record<string, string> = {
+  flat: 'плаский', gabled: 'двосхилий', hipped: 'вальмовий (чотирисхилий)', pyramidal: 'шатровий (пірамідальний)',
+  dome: 'купол', onion: 'цибулеподібна баня', skillion: 'односхилий', mansard: 'мансардний', round: 'склепінчастий',
+  half_hipped: 'напіввальмовий', gambrel: 'ламаний', saltbox: 'асиметричний двосхилий',
+};
+
+/** Пояснення для картки: форма даху в 3D-моделі і звідки вона. */
+export function describeRoof(oid: number, floors: number): string | null {
+  if (!appearance) return null;
+  const [shape, src] = roofShapeFor(oid, floors);
+  return `${ROOF_UK[shape] ?? shape}${src === 'osm' ? ' (за OpenStreetMap)' : ' (типовий для класу й поверховості — за дахами, позначеними в OpenStreetMap)'}`;
 }
 
 /**

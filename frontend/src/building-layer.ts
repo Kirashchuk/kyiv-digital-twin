@@ -1,7 +1,7 @@
 // Шар будівель з реалістичними фасадами: SolidPolygonLayer deck.gl + власні шейдерні вставки.
-// Стіни отримують процедурні вікна (поверхи, простінки, скло, підсвітка вночі), дахи — окремий колір,
-// низ стін — затінення біля землі. Усе рахується у фрагментному шейдері: жодних текстур і додаткових
-// запитів, а на віддалі візерунок плавно переходить у середній колір (без муару).
+// Стіни отримують процедурні вікна (поверхи, простінки, скло, підсвітка вночі), дахи — окремий колір і,
+// для скатних дахів (roofs.ts), власні нормалі схилів; низ стін — затінення біля землі. Усе рахується у шейдерах:
+// жодних текстур і додаткових запитів, а на віддалі візерунок плавно переходить у середній колір (без муару).
 import { SolidPolygonLayer } from '@deck.gl/layers';
 
 const uniformBlock = /* glsl */ `\
@@ -21,6 +21,7 @@ const buildingUniforms = {
 const VS_DECL = /* glsl */ `\
 in vec4 roofColors;
 in vec4 buildingStyles;
+in vec4 roofNormals; // скатний дах: xyz — нормаль (0…1 ↔ −1…1), w·255 — вид: 1 схил, 2 фронтон; 0 — слід будівлі
 out vec4 vWall;   // x — відстань уздовж стіни, м; y — висота точки, м; z — довжина стіни, м; w — висота будівлі, м
 out vec4 vStyle;  // x — тип вікон; y — «зерно» будівлі 0…1; z — 1 для стіни, 0 для даху
 out vec3 vBase;   // колір фасаду до освітлення
@@ -36,10 +37,14 @@ const VS_MAIN_END = /* glsl */ `\
 #else
   vWall = vec4(0.0, bldTop, 0.0, bldTop);
   vStyle = vec4(buildingStyles.x * 255.0, buildingStyles.y, 0.0, 0.0);
-  if (building.realism > 0.5 && solidPolygon.extruded) {
+  float bldKind = floor(roofNormals.w * 255.0 + 0.5);
+  if (solidPolygon.extruded && (bldKind > 0.5 || building.realism > 0.5)) {
+    // верх призми — горизонтальний; схили скатного даху й фронтони — зі своєю нормаллю (roofs-worker.ts)
+    vec3 bldN = bldKind > 0.5 ? project_normal(roofNormals.xyz * 2.0 - 1.0) : geometry.normal;
+    vec3 bldC = (bldKind > 1.5 || building.realism < 0.5) ? fillColors.rgb : roofColors.rgb;
+    vColor.rgb = lighting_getLightColor(bldC, project.cameraPosition, geometry.position.xyz, bldN);
     // дах бачить усе небо (стіна — половину): додаткове розсіяне світло вдень
-    vColor.rgb = lighting_getLightColor(roofColors.rgb, project.cameraPosition, geometry.position.xyz, geometry.normal)
-      + roofColors.rgb * 0.08 * (1.0 - building.night);
+    if (building.realism > 0.5 && bldKind < 1.5) vColor.rgb += bldC * 0.08 * (1.0 - building.night);
   }
 #endif
   vBase = fillColors.rgb;
@@ -139,6 +144,7 @@ export class BuildingLayer extends Base {
     night: 0,
     getRoofColor: { type: 'accessor', value: [96, 98, 102, 255] },
     getBuildingStyle: { type: 'accessor', value: [0, 0, 0, 0] },
+    getRoofNormal: { type: 'accessor', value: [0, 0, 0, 0] },
   };
 
   getShaders(type: string) {
@@ -161,6 +167,7 @@ export class BuildingLayer extends Base {
     this.getAttributeManager().add({
       roofColors: { size: 4, type: 'unorm8', stepMode: 'dynamic', accessor: 'getRoofColor', defaultValue: [96, 98, 102, 255] },
       buildingStyles: { size: 4, type: 'unorm8', stepMode: 'dynamic', accessor: 'getBuildingStyle', defaultValue: [0, 0, 0, 0] },
+      roofNormals: { size: 4, type: 'unorm8', stepMode: 'dynamic', accessor: 'getRoofNormal', defaultValue: [0, 0, 0, 0] },
     });
   }
 

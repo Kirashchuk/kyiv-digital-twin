@@ -15,7 +15,8 @@ import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
 import { state, terrainExaggeration, toast } from './state';
 import { BuildingLayer } from './building-layer';
-import { groundFor, loadAppearance, lookFor } from './appearance';
+import { groundFor, heightFor, loadAppearance, lookFor } from './appearance';
+import { roofsFor, type TileRoofs } from './roofs';
 import { daylight, sunTimestamp } from './sun';
 
 export { sunTimestamp };
@@ -54,18 +55,25 @@ const FLOOR_PALETTE: RGBA[] = [[100, 116, 139, 220], [148, 163, 184, 225], [56, 
 const floorClass = (f: number) => (f >= 20 ? 3 : f >= 12 ? 2 : f >= 6 ? 1 : 0);
 
 /**
- * Бінарні полігони MVT → дані SolidPolygonLayer: висота й колір — масиви на вершину (простий цикл по
- * типізованих масивах), трикутники дахів — з воркера, індекс вибору — глобальний id будівлі.
- * Кольори — у двох варіантах: реалістичний (фасад і дах за класом будівлі з ГІС Києва, appearance.ts)
+ * Бінарні полігони MVT (+ скатні дахи з воркера, roofs.ts) → дані SolidPolygonLayer: висота й колір — масиви
+ * на вершину (простий цикл по типізованих масивах), трикутники сліду — з воркера MVT, індекс вибору — глобальний
+ * id будівлі. Кольори — у двох варіантах: реалістичний (фасад і дах за класом будівлі з ГІС Києва, appearance.ts)
  * та аналітичний (за поверховістю); тип вікон і «зерно» будівлі — для шейдера фасаду (building-layer.ts).
+ * Дах — окремі трикутники в тому самому шарі: вершини з висотою над карнизом (z) і власною нормаллю
+ * (getRoofNormal), «висота» вершини = карниз будівлі, стіни для них не будуються (instanceVertexValid = 0).
  */
-function toSolidPolygons(bin: any, metersPerFloor: number) {
+function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   const pg = bin?.polygons;
   if (!pg || pg.polygonIndices.value.length < 2) return null;
-  const n = pg.positions.value.length / pg.positions.size;
+  const size = pg.positions.size;
+  const xy = pg.positions.value;
+  const n0 = xy.length / size;
+  const nr = roofs ? roofs.positions.length / 3 : 0;
+  const n = n0 + nr;
   const floors = pg.numericProps.floors?.value;
   const h = pg.numericProps.h?.value;
   const oids = pg.numericProps.objectid?.value;
+  const gids = pg.globalFeatureIds.value;
   const elevation = new Float32Array(n);
   const color = new Uint8Array(n * 4);
   const wall = new Uint8Array(n * 4);
@@ -73,13 +81,14 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
   const style = new Uint8Array(n * 4);
   const ground = new Float32Array(n);  // рельєф: основа стін, м (ground.bin)
   const lift = new Float32Array(n);    // на скільки центр будівлі вищий за основу, м
+  const pos = new Float64Array(n * 3); // lon, lat, z (z ≠ 0 лише в дахів: висота над карнизом)
+  const src = new Uint32Array(n);      // вершина сліду, чиї властивості має вершина (для дахів — перша вершина полігона)
   let lastOid = -1;
   let look = lookFor(0, 1);
   let gr = groundFor(0);
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n0; i++) {
     const f = (floors && floors[i]) || 1;
-    const hv = h ? h[i] : 0;
-    elevation[i] = hv > 0 ? hv : f * metersPerFloor;
+    elevation[i] = heightFor(f, h ? h[i] : 0);
     const c = FLOOR_PALETTE[floorClass(f)];
     const k = i * 4;
     color[k] = c[0]; color[k + 1] = c[1]; color[k + 2] = c[2]; color[k + 3] = c[3];
@@ -89,24 +98,72 @@ function toSolidPolygons(bin: any, metersPerFloor: number) {
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
     style[k] = look.win; style[k + 1] = look.seed;
+    pos[i * 3] = xy[i * size]; pos[i * 3 + 1] = xy[i * size + 1];
+    src[i] = i;
   }
-  const vertexValid = new Uint16Array(n).fill(1);
+  const rowIndexes = new Uint32Array(n);
+  rowIndexes.set(gids);
+  const vertexValid = new Uint16Array(n);
+  vertexValid.fill(1, 0, n0);
   for (const idx of pg.primitivePolygonIndices.value) if (idx > 0) vertexValid[idx - 1] = 0;
+  let normals: Uint8Array | null = null;
+  if (roofs && nr) {
+    normals = new Uint8Array(n * 4);
+    normals.set(roofs.normals, n0 * 4);
+    const starts = pg.polygonIndices.value;
+    for (let j = 0; j < roofs.polygons.length; j++) {
+      const r0 = roofs.starts[j], r1 = roofs.starts[j + 1];
+      if (r1 <= r0) continue;
+      const v0 = starts[roofs.polygons[j]], v1 = starts[roofs.polygons[j] + 1];
+      // виміряна висота OSM — до верху даху: карниз нижчий на висоту даху
+      const hv = h ? h[v0] : 0;
+      if (hv > 0) {
+        const eave = Math.max(hv - roofs.heights[j], Math.min(hv, 2.5));
+        for (let v = v0; v < v1; v++) elevation[v] = eave;
+      }
+      for (let r = r0; r < r1; r++) {
+        const i = n0 + r;
+        src[i] = v0; elevation[i] = elevation[v0]; ground[i] = ground[v0]; lift[i] = lift[v0]; rowIndexes[i] = gids[v0];
+        for (let c = 0; c < 4; c++) {
+          color[i * 4 + c] = color[v0 * 4 + c]; wall[i * 4 + c] = wall[v0 * 4 + c];
+          roof[i * 4 + c] = roof[v0 * 4 + c]; style[i * 4 + c] = style[v0 * 4 + c];
+        }
+        pos[i * 3] = roofs.positions[r * 3]; pos[i * 3 + 1] = roofs.positions[r * 3 + 1]; pos[i * 3 + 2] = roofs.positions[r * 3 + 2];
+      }
+    }
+  }
+  // трикутники: слід (з воркера MVT) + дахи (з воркера дахів); вершини дахів — один додатковий «полігон»
+  const P = pg.polygonIndices.value.length - 1;
+  let indices: Uint32Array | undefined;
+  let startIndices = pg.polygonIndices.value;
+  if (roofs && nr) {
+    const tri = pg.triangles?.value ?? [];
+    const ri = roofs.indices;
+    indices = new Uint32Array(tri.length + ri.length);
+    indices.set(tri);
+    for (let r = 0; r < ri.length; r++) indices[tri.length + r] = n0 + ri[r];
+    startIndices = new Uint32Array(P + 2);
+    startIndices.set(pg.polygonIndices.value);
+    startIndices[P + 1] = n;
+  } else if (pg.triangles) {
+    indices = pg.triangles.value;
+  }
   const base = {
-    length: pg.polygonIndices.value.length - 1,
-    startIndices: pg.polygonIndices.value,
+    length: nr ? P + 1 : P,
+    startIndices,
     attributes: {
-      getPolygon: pg.positions,
-      ...(pg.triangles ? { indices: pg.triangles.value } : {}),
+      getPolygon: { size: 3, value: pos },
+      ...(indices ? { indices } : {}),
       instanceVertexValid: { size: 1, value: vertexValid },
-      rowIndexes: { size: 1, type: 'uint32', value: new Uint32Array(pg.globalFeatureIds.value) },
+      rowIndexes: { size: 1, type: 'uint32', value: rowIndexes },
       getElevation: { size: 1, value: elevation },
       getRoofColor: { size: 4, value: roof, normalized: true },
       getBuildingStyle: { size: 4, value: style, normalized: true },
+      ...(normals ? { getRoofNormal: { size: 4, value: normals, normalized: true } } : {}),
     } as Record<string, any>,
   };
   const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
-  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, positions: pg.positions };
+  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, pos, src, byteLength: n * 60 };
 }
 
 /**
@@ -120,14 +177,13 @@ function onTerrain(tile: any, data: any, exaggeration: number) {
   const key = `${exaggeration}`;
   let t = cache.get(key);
   if (!t) {
-    const { ground, lift, positions } = tile.solid;
-    const src = positions.value, size = positions.size;
-    const n = src.length / size;
-    const pos = new Float64Array(n * 3);
+    const { ground, lift, pos: src } = tile.solid;
+    const n = src.length / 3;
+    const pos = new Float64Array(src);
     const elev = new Float32Array(n);
     const base = tile.solid.analytic.attributes.getElevation.value;
     for (let i = 0; i < n; i++) {
-      pos[i * 3] = src[i * size]; pos[i * 3 + 1] = src[i * size + 1]; pos[i * 3 + 2] = ground[i] * exaggeration;
+      pos[i * 3 + 2] += ground[i] * exaggeration;
       elev[i] = base[i] + lift[i] * exaggeration;
     }
     t = { getPolygon: { size: 3, value: pos }, getElevation: { size: 1, value: elev } };
@@ -147,12 +203,12 @@ const SMALL: RGBA = [71, 85, 105, 150];
  */
 function coverageData(tile: any, radius: number) {
   if (tile._cov?.radius === radius) return tile._cov.data;
-  const pg = tile.binary.polygons;
-  const sd = pg.numericProps.sd?.value;
-  const n = pg.positions.value.length / pg.positions.size;
+  const sd = tile.binary.polygons.numericProps.sd?.value;
+  const src: Uint32Array = tile.solid.src;
+  const n = src.length;
   const color = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
-    const c = sd == null ? SMALL : sd[i] > radius ? UNCOVERED : COVERED;
+    const c = sd == null ? SMALL : sd[src[i]] > radius ? UNCOVERED : COVERED;
     color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
   }
   const data = { ...tile.solid.analytic, attributes: { ...tile.solid.analytic.attributes, getFillColor: { size: 4, value: color, normalized: true } } };
@@ -395,7 +451,6 @@ export class DeckController {
 
   private buildingsLayer(meta: LayerMeta) {
     const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
-    const mpf = meta.style.meters_per_floor ?? 3;
     const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
     // Реалістичний вигляд: стіна в тіні вдень ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1;
     // при ambient 0.5 тінь «з'їдала» половину кольору, і фасади в сутінках ставали однаково темно-сірими.
@@ -436,11 +491,15 @@ export class DeckController {
         } else if (tileUrl) {
           bin = await load(tileUrl, MVTLoader, { ...mvt(index), fetch: { signal } } as any);
         }
+        if (!bin || signal?.aborted) return null;
+        // скатні дахи детальних тайлів — у воркері (roofs.ts); тайл показується вже з ними
+        const roofs = await roofsFor(bin, index.z, signal);
         // підготовка до малювання йде на головному потоці (мс на тайл) — для скасованого тайла її пропускаємо
         if (signal?.aborted) return null;
+        const solid = toSolidPolygons(bin, roofs);
         // byteLength потрібен кешу тайлів (maxCacheByteSize); без нього deck.gl на кожен тайл пише помилку
         // в консоль разом з усіма даними тайла — це гальмує і тримає пам'ять.
-        return bin ? { binary: bin, solid: toSolidPolygons(bin, mpf), byteLength: (bin.byteLength ?? 0) * 4 } : null;
+        return { binary: bin, solid, byteLength: (bin.byteLength ?? 0) + (solid?.byteLength ?? 0) };
       },
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
