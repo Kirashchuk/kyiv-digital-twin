@@ -4,3 +4,4 @@ shapely==2.2.0
 mapbox-vector-tile==2.3.0
 pmtiles==3.8.2
 pillow==12.2.0
+pyarrow==26.0.1

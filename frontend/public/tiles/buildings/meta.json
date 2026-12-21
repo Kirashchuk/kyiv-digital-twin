@@ -1,8 +1,8 @@
 {
  "layer": "buildings",
- "snapshot_at": "2026-12-18T18:43:20+00:00",
+ "snapshot_at": "2026-12-20T15:21:46+00:00",
  "count": 211403,
- "generated_at": "2026-12-18T20:18:37+00:00",
+ "generated_at": "2026-12-20T16:01:14+00:00",
  "archive": "buildings.pmtiles",
  "archive_mb": 15.1,
  "tiles": 471,
@@ -47,7 +47,7 @@
    "tiles": 16,
    "non_empty": 13,
    "features": 82325,
-   "total_kb": 2884,
+   "total_kb": 2883,
    "max_tile_kb": 1195,
    "mean_tile_kb": 221.8
   },
@@ -56,14 +56,14 @@
    "non_empty": 35,
    "features": 139564,
    "total_kb": 5228,
-   "max_tile_kb": 635,
+   "max_tile_kb": 636,
    "mean_tile_kb": 149.4
   },
   "13": {
    "tiles": 196,
    "non_empty": 105,
    "features": 211403,
-   "total_kb": 10907,
+   "total_kb": 10906,
    "max_tile_kb": 480,
    "mean_tile_kb": 103.9
   },
@@ -71,28 +71,50 @@
    "tiles": 756,
    "non_empty": 318,
    "features": 211403,
-   "total_kb": 11300,
+   "total_kb": 11299,
    "max_tile_kb": 200,
    "mean_tile_kb": 35.5
   }
  },
  "heights": {
   "sources": {
-   "ГІС Києва": 85509,
-   "OpenStreetMap": 15246,
-   "оцінка за сусідніми будинками": 110648
+   "ГІС Києва": 85206,
+   "OpenStreetMap": 17843,
+   "оцінка за сусідніми будинками": 108354
   },
+  "osm_source": "Overture Maps",
   "gis_floors_missing": 118486,
-  "osm_buildings_with_levels": 45513,
-  "osm_matched": 29948,
-  "gis_1_floor_corrected_by_osm": 1901,
-  "gis_1_floor_large_reestimated": 5507,
+  "osm_buildings_with_tags": 46195,
+  "osm_matched": 34330,
+  "osm_measured_heights": 309,
+  "osm_measured_heights_used": 236,
+  "gis_1_floor_corrected_by_osm": 2517,
+  "gis_1_floor_large_reestimated": 5194,
   "estimate_check": {
    "sample": 20000,
-   "mae_floors": 1.67,
-   "within_1_floor": 0.736,
-   "within_2_floors": 0.814,
-   "mae_if_all_1_floor": 2.96
+   "mae_floors": 1.54,
+   "within_1_floor": 0.729,
+   "within_2_floors": 0.827,
+   "mae_if_all_1_floor": 3.05,
+   "mae_floors_neighbours_only": 1.74
+  },
+  "gba": {
+   "source": "GlobalBuildingAtlas LoD1 (Zhu et al., TUM, 2025; CC BY-NC 4.0), Source Cooperative",
+   "matched_buildings": 84740,
+   "used_for_estimates": 10241,
+   "mae_floors_from_300m2_neighbours_only": 2.74,
+   "mae_floors_from_300m2_with_gba": 2.37
+  },
+  "model": {
+   "a": 1.53,
+   "b": 3.155,
+   "min_floors": 3,
+   "below_m_per_floor": 3.0,
+   "sample": 139,
+   "cv_mae_m": 9.33,
+   "cv_mae_m_if_3m_per_floor": 10.34,
+   "median_rel_error": 0.137,
+   "note": "OSM height (виміряна, не building:levels×3), будівлі від 3 поверхів з пласким або невідомим дахом"
   },
   "area_defaults": {
    "0–50 м²": 1.0,
@@ -110,7 +132,7 @@
  },
  "coverage": {
   "shelters": 4775,
-  "shelters_at": "2026-12-18T20:17:34+00:00",
+  "shelters_at": "2026-12-20T16:00:11+00:00",
   "source": "ГІС Києва, KYIV_API/stiykist/FeatureServer/0",
   "min_area_m2": 100.0,
   "radii_m": [

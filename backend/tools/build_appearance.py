@@ -22,11 +22,16 @@
 * байт 1 — на скільки центр будівлі вищий за цю точку: код × 0,25 м (додається до висоти стін, щоб дах
   лишався на своїй висоті над землею в центрі).
 
-Якщо доступний OpenStreetMap (Overpass), додаються справжні кольори фасаду й даху (`building:colour`,
-`roof:colour`), матеріал (`building:material`) і форма даху (`roof:shape`): центр OSM-будівлі
-зіставляється з найближчим центром будівлі ГІС (до 20 м) і пишеться в `appearance.json`.
+З OpenStreetMap (tools/osm.py: Overpass, а якщо він недоступний — знімок OSM з Overture Maps) додаються справжні
+кольори фасаду й даху (`building:colour`, `roof:colour`), матеріал (`building:material`, `roof:material`) і форма даху
+(`roof:shape`): точка OSM-будівлі всередині контуру ГІС (або до 10 м від нього), пишеться в `appearance.json` → `osm`.
 
-Запуск: .venv/bin/python -m tools.build_appearance [--no-osm] [--no-ground]
+**Типові форми дахів** (`roof_defaults`) для будівель без тегу: частки форм серед будівель того самого класу й смуги
+поверховості, де форму даху в OSM вказано (наприклад, садибні будинки — двоскатні, вальмові, напіввальмові;
+багатоквартирні 6–8 поверхів — переважно вальмові, від 9 поверхів — пласкі). Браузер вибирає форму для кожної будівлі детерміновано за objectid
+у тих самих пропорціях (frontend/src/roofs.ts).
+
+Запуск: .venv/bin/python -m tools.build_appearance [--no-osm] [--no-ground] [--refresh-osm]
 Дані OSM: © учасники OpenStreetMap, ліцензія ODbL.
 """
 from __future__ import annotations
@@ -52,12 +57,6 @@ URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/0/query"
 FIELDS = ["objectid", "functobj", "buildchar", "buildmater", "floors", "Shape__Area"]
 PAGE = 2000
 OUT = BASE_DIR.parent.parent / "frontend" / "public" / "tiles" / "buildings"
-OSM_RAW = BASE_DIR.parent / "data" / "osm_appearance.json"
-OVERPASS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-]
 
 # Порядок = код класу в appearance.bin (0…31). Синхронно з frontend/src/appearance.ts.
 CLASSES = [
@@ -109,7 +108,11 @@ ROOF_MATERIAL = {"metal": "8a9096", "roof_tiles": "a24d36", "tar_paper": "4a4c50
 DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DEM_Z = 13                      # ≈12 м на піксель у Києві; вихідні дані ~30 м, тож z14 не додає точності
 GROUND_OFFSET_M, GROUND_STEP_M, EXTRA_STEP_M = 80.0, 0.5, 0.25
-ROOF_SHAPES = ["flat", "gabled", "hipped", "pyramidal", "dome", "onion", "skillion", "mansard", "round"]
+# Синхронно з frontend/src/roofs.ts (код форми = індекс)
+ROOF_SHAPES = ["flat", "gabled", "hipped", "pyramidal", "dome", "onion", "skillion", "mansard", "round",
+               "half_hipped", "gambrel", "saltbox"]
+ROOF_MIN_SAMPLE = 25         # менше будівель з відомою формою в групі — беремо частки всього класу
+ROOF_MIN_SHARE = 0.08        # рідкісні форми в групі не призначаємо
 
 
 # ------------------------------------------------------------------ ГІС Києва
@@ -278,31 +281,6 @@ def ground_codes(rows: list[dict], max_id: int) -> tuple[np.ndarray, dict]:
 
 
 # ------------------------------------------------------------------ OpenStreetMap (необов'язково)
-def fetch_osm() -> list[dict] | None:
-    s, w, n, e = settings.kyiv_bbox[1], settings.kyiv_bbox[0], settings.kyiv_bbox[3], settings.kyiv_bbox[2]
-    bbox = f"{s},{w},{n},{e}"
-    keys = ["building:colour", "roof:colour", "building:material", "roof:material", "roof:shape"]
-    parts = "".join(f'way["building"]["{k}"]({bbox});relation["building"]["{k}"]({bbox});' for k in keys)
-    q = f"[out:json][timeout:300];({parts});out tags center qt;"
-    for url in OVERPASS:
-        try:
-            r = httpx.post(url, data={"data": q}, timeout=400, headers={"User-Agent": "kyiv-digital-twin/0.5"})
-            r.raise_for_status()
-            if not r.content.lstrip().startswith(b"{"):
-                raise RuntimeError(r.text[:200])
-            OSM_RAW.parent.mkdir(parents=True, exist_ok=True)
-            OSM_RAW.write_bytes(r.content)
-            els = r.json()["elements"]
-            print(f"OSM: {len(els)} будівель з кольором, матеріалом або формою даху ({url})")
-            return els
-        except Exception as exc:  # noqa: BLE001
-            print(f"  Overpass {url}: {str(exc)[:120]}", file=sys.stderr)
-    if OSM_RAW.exists():
-        print("OSM недоступний — беру попередній знімок", file=sys.stderr)
-        return json.loads(OSM_RAW.read_text(encoding="utf-8"))["elements"]
-    return None
-
-
 def _colour(v: str | None) -> str | None:
     if not v:
         return None
@@ -314,32 +292,82 @@ def _colour(v: str | None) -> str | None:
     return CSS.get(v)
 
 
-def osm_overrides(rows: list[dict], els: list[dict]) -> dict[str, str]:
-    """{objectid: "фасад,дах,форма_даху"} — справжні кольори з OSM для найближчої будівлі ГІС (до 20 м)."""
+def _polygons(rows: list[dict]):
     import shapely
 
-    have = [r for r in rows if r.get("lon") is not None]
-    pts = shapely.points([r["lon"] for r in have], [r["lat"] for r in have])
-    tree = shapely.STRtree(pts)
-    kx = math.cos(math.radians(50.45)) * 111320.0
+    polys = []
+    for r in rows:
+        ring = r.get("ring") or []
+        try:
+            g = shapely.Polygon([p[:2] for p in ring]) if len(ring) >= 4 else None
+            if g is not None and not g.is_valid:
+                g = g.buffer(0)
+        except Exception:  # noqa: BLE001
+            g = None
+        if g is None or g.is_empty:
+            g = shapely.Point(r["lon"], r["lat"]).buffer(0.00003) if r.get("lon") is not None else shapely.Point(0, 0)
+        polys.append(g)
+    return np.array(polys, dtype=object)
+
+
+def osm_overrides(rows: list[dict], osm: dict) -> tuple[dict[str, str], dict[int, tuple[str, float]]]:
+    """({objectid: "фасад,дах,форма_даху"}, {індекс рядка: (форма даху, поверхи OSM)}) — з OSM для будівель ГІС."""
+    from tools.osm import match_to_buildings
+
+    oi, gi = match_to_buildings(_polygons(rows), osm)
     out: dict[str, str] = {}
-    for el in els:
-        c = el.get("center")
-        t = el.get("tags", {})
-        if not c:
-            continue
-        wall = _colour(t.get("building:colour")) or MATERIAL.get(str(t.get("building:material", "")).lower())
-        roof = _colour(t.get("roof:colour")) or ROOF_MATERIAL.get(str(t.get("roof:material", "")).lower())
-        shape_ = str(t.get("roof:shape", "")).lower()
+    shapes: dict[int, tuple[str, float]] = {}
+    for o, g in zip(oi, gi):
+        wall = _colour(osm["building_colour"][o]) or MATERIAL.get(osm["building_material"][o])
+        roof = _colour(osm["roof_colour"][o]) or ROOF_MATERIAL.get(osm["roof_material"][o])
+        shape_ = osm["roof_shape"][o]
         shape_ = shape_ if shape_ in ROOF_SHAPES else ""
         if not (wall or roof or shape_):
             continue
-        p = shapely.Point(c["lon"], c["lat"])
-        i = tree.nearest(p)
-        q = have[int(i)]
-        if math.hypot((q["lon"] - c["lon"]) * kx, (q["lat"] - c["lat"]) * 110540.0) > 20:
+        key = str(int(rows[g]["objectid"]))
+        prev = out.get(key, ",,").split(",")
+        out[key] = f"{wall or prev[0]},{roof or prev[1]},{shape_ or prev[2]}"
+        if shape_:
+            shapes[int(g)] = (shape_, float(osm["levels"][o]))
+    return out, shapes
+
+
+def floors_band(f: float) -> int:
+    """Смуга поверховості для типових форм дахів: 1 — 1–2 поверхи, 2 — 3–5, 3 — 6–8, 4 — 9 і більше (0 — невідомо)."""
+    return 0 if not f or f != f or f < 1 else 1 if f <= 2 else 2 if f <= 5 else 3 if f <= 8 else 4
+
+
+def roof_defaults(rows: list[dict], shapes: dict[int, tuple[str, float]]) -> dict:
+    """Частки форм дахів за класом вигляду й смугою поверховості серед будівель з тегом roof:shape.
+
+    Поверховість — з ГІС, а якщо там порожньо — з OSM. Звірка 20.12.2026 показала, що саме поверховість розділяє
+    форми: багатоквартирні 6–8 поверхів — переважно вальмові дахи, від 9 поверхів — пласкі (98 %)."""
+    groups: dict[tuple[str, int], Counter] = {}
+    for g, (shape_, osm_levels) in shapes.items():
+        r = rows[g]
+        cls = classify(r)
+        band = floors_band(_floors(r.get("floors")) or osm_levels)
+        groups.setdefault((cls, -1), Counter())[shape_] += 1
+        if band:
+            groups.setdefault((cls, band), Counter())[shape_] += 1
+
+    def shares(cnt: Counter) -> dict[str, float]:
+        tot = sum(cnt.values())
+        keep = {k: v / tot for k, v in cnt.items() if v / tot >= ROOF_MIN_SHARE}
+        s = sum(keep.values())
+        return {k: round(v / s, 3) for k, v in sorted(keep.items(), key=lambda kv: -kv[1])}
+
+    out: dict = {}
+    for name in CLASSES:
+        allc = groups.get((name, -1))
+        if not allc or sum(allc.values()) < ROOF_MIN_SAMPLE:
             continue
-        out[str(int(q["objectid"]))] = f"{wall or ''},{roof or ''},{shape_}"
+        entry = {"all": shares(allc), "n": sum(allc.values()), "by_floors": {}}
+        for band in (1, 2, 3, 4):
+            cnt = groups.get((name, band))
+            if cnt and sum(cnt.values()) >= ROOF_MIN_SAMPLE // 2:
+                entry["by_floors"][str(band)] = shares(cnt)
+        out[name] = entry
     return out
 
 
@@ -362,18 +390,29 @@ def main() -> None:
         gcodes, ground_rep = ground_codes(rows, max_id)
         (OUT / "ground.bin").write_bytes(gcodes.tobytes())
     overrides: dict[str, str] = {}
+    defaults: dict = {}
+    osm_source = None
     if use_osm:
-        els = fetch_osm()
-        if els:
-            overrides = osm_overrides(rows, els)
-            print(f"OSM: кольори/форма даху зіставлено для {len(overrides)} будівель ГІС")
+        try:
+            from tools.osm import load_osm_buildings
+            osm = load_osm_buildings("--refresh-osm" in sys.argv)
+            osm_source = osm["source"]
+            overrides, shapes = osm_overrides(rows, osm)
+            defaults = roof_defaults(rows, shapes)
+            print(f"OSM ({osm_source}): кольори/форма даху для {len(overrides)} будівель ГІС, форма даху — {len(shapes)}; "
+                  f"типові форми для класів: {', '.join(defaults)}")
+        except Exception as exc:  # noqa: BLE001 — без OSM вигляд усе одно корисний
+            print(f"OSM недоступний: {str(exc)[:160]}", file=sys.stderr)
     meta = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0 (functobj, buildchar, buildmater, Shape__Area)"
-                  + ("; кольори фасадів і дахів © учасники OpenStreetMap (ODbL)" if overrides else ""),
+                  + (f"; кольори фасадів, дахів і форми дахів © учасники OpenStreetMap (ODbL), через {osm_source}"
+                     if overrides else ""),
         "count": len(rows), "max_objectid": max_id, "classes": CLASSES, "area_buckets_m2": AREA_BUCKETS,
         "class_counts": {k: counts.get(k, 0) for k in CLASSES},
         "ground": ground_rep,
+        "roof_shapes": ROOF_SHAPES,
+        "roof_defaults": defaults,
         "osm": overrides,
     }
     (OUT / "appearance.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

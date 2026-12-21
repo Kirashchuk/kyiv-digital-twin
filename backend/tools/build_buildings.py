@@ -2,7 +2,8 @@
 
 1. Вивантажує всі будівлі з ГІС Києва (KYIV_API/Адреси_полі/0) сторінками по 2 000
    у backend/data/buildings_raw.jsonl (повторний запуск бере файл, якщо він свіжий).
-2. Висота кожної будівлі: ГІС → OpenStreetMap → оцінка за сусідами (tools/heights.py).
+2. Висота кожної будівлі: ГІС → OpenStreetMap → оцінка за сусідами й GBA; модель «поверхи → метри»,
+   відкалібрована за виміряними висотами OSM (tools/heights.py).
 3. Будує тайли MVT z12–z15 і пакує їх в один архів frontend/public/tiles/buildings.pmtiles
    (gzip усередині, браузер читає потрібні тайли запитами діапазонів):
    * кожна будівля потрапляє цілою в тайл свого центроїда (без розрізів на межах);
@@ -12,7 +13,7 @@
 4. Пише tiles/buildings/meta.json: дата знімка, кількість будівель, розміри тайлів, джерела висот
    і точність оцінки.
 
-Запуск: .venv/Scripts/python -m tools.build_buildings [--refresh]
+Запуск: .venv/Scripts/python -m tools.build_buildings [--refresh] [--no-gba]
 Потрібно: pip install -r requirements-tools.txt
 """
 from __future__ import annotations
@@ -192,7 +193,7 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> tuple
                         continue
                     p = props[i]
                     fp = {"objectid": p["objectid"], "floors": p["floors"]}
-                    if p.get("h") is not None:  # точна висота з OSM, якщо відрізняється від поверхи × 3 м
+                    if p.get("h") is not None:  # виміряна висота з OSM (інакше — модель з meta.json)
                         fp["h"] = p["h"]
                     if p.get("src", "gis") != "gis":  # osm | est — звідки взято висоту
                         fp["src"] = p["src"]
@@ -256,10 +257,11 @@ def main() -> None:
     t = time.time()
     geoms, props = load_raw()
     print(f"Завантажено {len(props)} будівель з {RAW.name} за {time.time() - t:.0f} с")
-    floors, height, src, hrep = resolve_heights(geoms, np.array([p["floors"] for p in props]), refresh_osm=refresh)
-    for p, f, h, s in zip(props, floors, height, src):
+    floors, explicit_h, src, hrep = resolve_heights(geoms, np.array([p["floors"] for p in props]), refresh_osm=refresh,
+                                                    use_gba="--no-gba" not in sys.argv)
+    for p, f, h, s in zip(props, floors, explicit_h, src):
         p["floors"], p["src"] = int(f), s
-        p["h"] = float(h) if s == "osm" and abs(h - f * 3.0) > 0.5 else None
+        p["h"] = float(h) if np.isfinite(h) else None  # виміряна висота OSM; інакше браузер рахує за моделлю
     try:
         sd, crep = shelter_distances(geoms, [p["district"] for p in props])
         for p, d in zip(props, sd):
