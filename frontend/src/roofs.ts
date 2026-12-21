@@ -51,19 +51,24 @@ const maxRoofHeight = (wall: number) => Math.min(9, Math.max(1.5, wall * 0.45 + 
 export async function roofsFor(bin: any, z: number, signal?: AbortSignal): Promise<TileRoofs | null> {
   const pg = bin?.polygons;
   if (z < ROOF_MIN_Z || !pg || pg.polygonIndices.value.length < 2) return null;
-  const oids = pg.numericProps.objectid?.value;
-  const floors = pg.numericProps.floors?.value;
-  const h = pg.numericProps.h?.value;
+  const np = pg.numericProps;
+  const oids = np.objectid?.value;
+  const floors = np.floors?.value;
+  const h = np.h?.value;
+  // частини будівель OSM (LoD2, tools/parts.py): своя форма даху (код + 1; 0 — не вказано → плаский),
+  // своя висота даху й нижня позначка
+  const part = np.part?.value, rs = np.rs?.value, rh = np.rh?.value, mh = np.mh?.value;
   if (!oids) return null;
   const starts: ArrayLike<number> = pg.polygonIndices.value;
-  const jobs: number[] = [], shapes: number[] = [], maxH: number[] = [];
+  const jobs: number[] = [], shapes: number[] = [], maxH: number[] = [], exactH: number[] = [];
   for (let p = 0; p + 1 < starts.length; p++) {
     const v = starts[p];
     const f = (floors && floors[v]) || 1;
-    const [name] = roofShapeFor(oids[v], f);
-    const code = SHAPE[name];
+    const code = part && part[v] ? (rs && rs[v] > 0 ? rs[v] - 1 : 0) : SHAPE[roofShapeFor(oids[v], f)[0]];
     if (!code) continue; // плаский дах (або невідома форма) — лишається верх призми
-    jobs.push(p); shapes.push(code); maxH.push(maxRoofHeight(heightFor(f, h ? h[v] : 0)));
+    const wall = heightFor(f, h ? h[v] : 0) - (mh ? mh[v] : 0);
+    const exact = rh && rh[v] > 0 ? rh[v] : 0;
+    jobs.push(p); shapes.push(code); maxH.push(exact || maxRoofHeight(wall)); exactH.push(exact);
   }
   if (!jobs.length) return null;
   const req: RoofRequest = {
@@ -75,12 +80,13 @@ export async function roofsFor(bin: any, z: number, signal?: AbortSignal): Promi
     jobs: Uint32Array.from(jobs),
     shapes: Uint8Array.from(shapes),
     maxH: Float32Array.from(maxH),
+    exactH: Float32Array.from(exactH),
   };
   const res = await new Promise<RoofResponse | null>((resolve) => {
     waiting.set(req.id, resolve);
     signal?.addEventListener('abort', () => { waiting.delete(req.id); resolve(null); }, { once: true });
     worker().postMessage(req, [req.positions.buffer, req.polygonStarts.buffer, req.ringStarts.buffer, req.jobs.buffer,
-      req.shapes.buffer, req.maxH.buffer]);
+      req.shapes.buffer, req.maxH.buffer, req.exactH.buffer]);
   });
   if (!res || signal?.aborted) return null;
   return { polygons: Uint32Array.from(jobs), heights: res.heights, positions: res.positions, normals: res.normals,

@@ -3,7 +3,8 @@ import type { PickingInfo } from '@deck.gl/core';
 import { api } from '../api';
 import { state, esc, modeBadge, toast } from '../state';
 import { appendStopRoutes } from './routes';
-import { describeLook, describeRoof, groundFor, heightFor, roofShapeFor } from '../appearance';
+import { describeLook, describeRoof, groundFor, heightFor, roofName, roofShapeFor } from '../appearance';
+import { ROOF_SHAPES } from '../roofs-geometry';
 
 const REL: Record<string, string> = {
   nearest_shelter: 'Найближче укриття', nearest_heating_point: 'Пункт незламності', nearest_metro: 'Станція метро',
@@ -19,7 +20,7 @@ const ATTR: Record<string, string> = {
   type_building: 'Тип будівлі', owner: 'Власник / утримувач', type_ownership: 'Форма власності', working_time: 'Режим роботи',
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
-  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', roof_3d: 'Дах у 3D-моделі', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
+  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', part_3d: 'Частина будівлі (LoD2)', roof_3d: 'Дах у 3D-моделі', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
   code1: 'Код зупинки (ГІС)', name_eng: 'Назва латиницею',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
 };
@@ -56,6 +57,13 @@ export async function showObject(layerId: string, info: PickingInfo) {
     } as Record<string, string>;
     const roof = describeRoof(props.objectid, fl);
     if (roof) height.roof_3d = roof;
+    if (props.part) {
+      // клікнули по частині будівлі з OSM (building:part): висоти й дах — саме цієї частини
+      height.height_3d = `${hm} м — верх частини (OpenStreetMap)`;
+      height.height_source = 'OpenStreetMap: height / building:levels частини (будівля в ГІС — одним контуром)';
+      height.part_3d = `${props.mh > 0 ? `від ${props.mh} м ` : 'від землі '}до ${hm} м; решта будівлі — окремі частини (OSM building:part)`;
+      height.roof_3d = props.rs > 0 ? `${roofName(ROOF_SHAPES[props.rs - 1])} (за OpenStreetMap)${props.rh > 0 ? `, ${props.rh} м` : ''}` : 'плаский (форму не вказано в OSM)';
+    }
     const look = describeLook(props.objectid, fl);
     if (look) height.look_3d = look;
     const gr = groundFor(props.objectid);

@@ -13,7 +13,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
-import { state, terrainExaggeration } from './state';
+import { state, terrainExaggeration, toast } from './state';
 import { BuildingLayer } from './building-layer';
 import { groundFor, heightFor, loadAppearance, lookFor } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
@@ -73,6 +73,8 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   const floors = pg.numericProps.floors?.value;
   const h = pg.numericProps.h?.value;
   const oids = pg.numericProps.objectid?.value;
+  // частини будівель OSM (LoD2): нижня позначка, м, і власні кольори стін і даху (0xRRGGBB + 1)
+  const mh = pg.numericProps.mh?.value, wc = pg.numericProps.wc?.value, rc = pg.numericProps.rc?.value;
   const gids = pg.globalFeatureIds.value;
   const elevation = new Float32Array(n);
   const color = new Uint8Array(n * 4);
@@ -81,8 +83,9 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   const style = new Uint8Array(n * 4);
   const ground = new Float32Array(n);  // рельєф: основа стін, м (ground.bin)
   const lift = new Float32Array(n);    // на скільки центр будівлі вищий за основу, м
-  const pos = new Float64Array(n * 3); // lon, lat, z (z ≠ 0 лише в дахів: висота над карнизом)
+  const pos = new Float64Array(n * 3); // lon, lat, z (дахи — висота над карнизом; частини будівель — нижня позначка)
   const src = new Uint32Array(n);      // вершина сліду, чиї властивості має вершина (для дахів — перша вершина полігона)
+  const low = new Float32Array(n);     // нижня позначка частини будівлі, м (0 — від землі)
   let lastOid = -1;
   let look = lookFor(0, 1);
   let gr = groundFor(0);
@@ -97,9 +100,12 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     if (gr) { ground[i] = gr[0]; lift[i] = gr[1]; }
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
+    if (wc && wc[i] > 0) { const c = wc[i] - 1; wall[k] = c >> 16; wall[k + 1] = (c >> 8) & 255; wall[k + 2] = c & 255; }
+    if (rc && rc[i] > 0) { const c = rc[i] - 1; roof[k] = c >> 16; roof[k + 1] = (c >> 8) & 255; roof[k + 2] = c & 255; }
     style[k] = look.win; style[k + 1] = look.seed;
     pos[i * 3] = xy[i * size]; pos[i * 3 + 1] = xy[i * size + 1];
     src[i] = i;
+    if (mh) low[i] = mh[i];
   }
   const rowIndexes = new Uint32Array(n);
   rowIndexes.set(gids);
@@ -115,10 +121,10 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
       const r0 = roofs.starts[j], r1 = roofs.starts[j + 1];
       if (r1 <= r0) continue;
       const v0 = starts[roofs.polygons[j]], v1 = starts[roofs.polygons[j] + 1];
-      // виміряна висота OSM — до верху даху: карниз нижчий на висоту даху
+      // виміряна висота OSM — до верху даху: карниз нижчий на висоту даху (але не нижче низу частини будівлі)
       const hv = h ? h[v0] : 0;
       if (hv > 0) {
-        const eave = Math.max(hv - roofs.heights[j], Math.min(hv, 2.5));
+        const eave = Math.max(hv - roofs.heights[j], low[v0] > 0 ? low[v0] : Math.min(hv, 2.5));
         for (let v = v0; v < v1; v++) elevation[v] = eave;
       }
       for (let r = r0; r < r1; r++) {
@@ -130,6 +136,13 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
         }
         pos[i * 3] = roofs.positions[r * 3]; pos[i * 3 + 1] = roofs.positions[r * 3 + 1]; pos[i * 3 + 2] = roofs.positions[r * 3 + 2];
       }
+    }
+  }
+  // частина будівлі над землею: призма від нижньої позначки (z вершин) до верху; вершини дахів лишаються
+  // з висотою карниза від землі (їхній z — висота над карнизом)
+  if (mh) {
+    for (let i = 0; i < n0; i++) {
+      if (low[i] > 0) { pos[i * 3 + 2] = low[i]; elevation[i] = Math.max(elevation[i] - low[i], 0); }
     }
   }
   // трикутники: слід (з воркера MVT) + дахи (з воркера дахів); вершини дахів — один додатковий «полігон»
@@ -163,7 +176,7 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     } as Record<string, any>,
   };
   const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
-  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, pos, src, byteLength: n * 60 };
+  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, low, pos, src, byteLength: n * 64 };
 }
 
 /**
@@ -177,14 +190,20 @@ function onTerrain(tile: any, data: any, exaggeration: number) {
   const key = `${exaggeration}`;
   let t = cache.get(key);
   if (!t) {
-    const { ground, lift, pos: src } = tile.solid;
+    const { ground, lift, low, pos: src } = tile.solid;
     const n = src.length / 3;
     const pos = new Float64Array(src);
     const elev = new Float32Array(n);
     const base = tile.solid.analytic.attributes.getElevation.value;
     for (let i = 0; i < n; i++) {
-      pos[i * 3 + 2] += ground[i] * exaggeration;
-      elev[i] = base[i] + lift[i] * exaggeration;
+      if (low[i] > 0) {
+        // частина будівлі над землею (галерея, бані): піднімається разом з верхом будівлі
+        pos[i * 3 + 2] += (ground[i] + lift[i]) * exaggeration;
+        elev[i] = base[i];
+      } else {
+        pos[i * 3 + 2] += ground[i] * exaggeration;
+        elev[i] = base[i] + lift[i] * exaggeration;
+      }
     }
     t = { getPolygon: { size: 3, value: pos }, getElevation: { size: 1, value: elev } };
     cache.clear();
@@ -257,22 +276,6 @@ function initialAntialias() {
   return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 2;
 }
 
-/**
- * Освітлення, з яким вибір об'єктів працює і з тінями. У deck.gl 9.4 тіні додають до кожного шару модуль `shadow`
- * з текстурами карт тіней, але прохід вибору (picking) бере shader-параметри лише з ефектів із `useInPicking`.
- * LightingEffect його не має, тож у проході вибору текстури модуля лишалися порожніми, і luma.gl мовчки пропускав
- * малювання кожного шару: клік і підказка не знаходили нічого. Тут ефект бере участь у виборі (шари отримують
- * ті самі текстури, колір однаково замінюється кольором вибору), але карти тіней у проході вибору не
- * перемальовуються — інакше кожне наведення миші малювало б місто ще раз з боку сонця.
- */
-class ShadowLightingEffect extends LightingEffect {
-  useInPicking = true;
-  preRender(opts: any) {
-    if (opts?.isPicking) return;
-    return super.preRender(opts);
-  }
-}
-
 export class DeckController {
   overlay: MapboxOverlay;
   antialias = initialAntialias();
@@ -282,9 +285,11 @@ export class DeckController {
   constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
     this.overlay = this.createOverlay();
     if (this.antialias && aaForced == null) this.watchFrameRate();
-    // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
+    // Власна обробка кліку. Обмеження deck.gl 9.4: з тінями (_SunLight._shadow) picking не повертає об'єктів,
+    // тому режим тіней — окремий перемикач, а вибір об'єктів працює, коли тіні вимкнено.
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
+      if (state.shadows) { toast('Вимкніть «Тіні», щоб вибирати об’єкти'); return; }
       const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 });
       // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
       const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
@@ -378,7 +383,7 @@ export class DeckController {
     const lights: Record<string, any> = { ambient };
     if (day > 0.1 || state.shadows) lights.sun = sun;
     if (dark > 0.01) lights.night = night;
-    const effect = new ShadowLightingEffect(lights);
+    const effect = new LightingEffect(lights);
     (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
     return effect;
   }
