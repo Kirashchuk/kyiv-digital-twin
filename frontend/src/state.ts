@@ -11,7 +11,7 @@ export const state = {
   enabled: new Set<string>(['districts', 'buildings', 'shelters', 'metro_lines', 'metro_stations', 'proposals']),
   results: new Map<string, LayerResult>(),
   sunMinutes: 12 * 60,
-  shadows: false,                          // тіні від будівель (deck.gl 9.4: під час тіней вибір об'єктів вимкнено)
+  shadows: false,                          // тіні від будівель (вибір об'єктів працює і з ними)
   terrain: false,
   floodLevel: null as number | null,        // абсолютна позначка води, м
   coverage: null as any,                    // результат аналізу покриття укриттями (видима область, API)
