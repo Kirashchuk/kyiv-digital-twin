@@ -13,7 +13,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
-import { state, terrainExaggeration, toast } from './state';
+import { state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
 import { groundFor, heightFor, loadAppearance, lookFor } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
@@ -276,6 +276,22 @@ function initialAntialias() {
   return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 2;
 }
 
+/**
+ * Освітлення, з яким вибір об'єктів працює і з тінями. У deck.gl 9.4 тіні додають до кожного шару модуль `shadow`
+ * з текстурами карт тіней, але прохід вибору (picking) бере shader-параметри лише з ефектів із `useInPicking`.
+ * LightingEffect його не має, тож у проході вибору текстури модуля лишалися порожніми, і luma.gl мовчки пропускав
+ * малювання кожного шару: клік і підказка не знаходили нічого. Тут ефект бере участь у виборі (шари отримують
+ * ті самі текстури, колір однаково замінюється кольором вибору), але карти тіней у проході вибору не
+ * перемальовуються — інакше кожне наведення миші малювало б місто ще раз з боку сонця.
+ */
+class ShadowLightingEffect extends LightingEffect {
+  useInPicking = true;
+  preRender(opts: any) {
+    if (opts?.isPicking) return;
+    return super.preRender(opts);
+  }
+}
+
 export class DeckController {
   overlay: MapboxOverlay;
   antialias = initialAntialias();
@@ -285,11 +301,9 @@ export class DeckController {
   constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
     this.overlay = this.createOverlay();
     if (this.antialias && aaForced == null) this.watchFrameRate();
-    // Власна обробка кліку. Обмеження deck.gl 9.4: з тінями (_SunLight._shadow) picking не повертає об'єктів,
-    // тому режим тіней — окремий перемикач, а вибір об'єктів працює, коли тіні вимкнено.
+    // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
-      if (state.shadows) { toast('Вимкніть «Тіні», щоб вибирати об’єкти'); return; }
       const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 });
       // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
       const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
@@ -383,7 +397,7 @@ export class DeckController {
     const lights: Record<string, any> = { ambient };
     if (day > 0.1 || state.shadows) lights.sun = sun;
     if (dark > 0.01) lights.night = night;
-    const effect = new LightingEffect(lights);
+    const effect = new ShadowLightingEffect(lights);
     (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
     return effect;
   }
