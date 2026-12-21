@@ -232,6 +232,9 @@ const ROOF_UK: Record<string, string> = {
   half_hipped: 'напіввальмовий', gambrel: 'ламаний', saltbox: 'асиметричний двосхилий',
 };
 
+/** Назва форми даху українською. */
+export const roofName = (shape: string) => ROOF_UK[shape] ?? shape;
+
 /** Пояснення для картки: форма даху в 3D-моделі і звідки вона. */
 export function describeRoof(oid: number, floors: number): string | null {
   if (!appearance) return null;

@@ -1,6 +1,6 @@
 // Веб-воркер дахів: для одного тайла будівель рахує трикутники скатних дахів (roofs-geometry.ts), щоб важка
 // геометрія (прямий скелет на тисячах контурів) не гальмувала карту. Вхід — контури тайла в градусах і список
-// завдань (полігон, форма, найбільша висота даху); вихід — вершини в градусах з висотою над карнизом, нормалі
+// завдань (полігон, форма, найбільша або відома висота даху); вихід — вершини в градусах з висотою над карнизом, нормалі
 // й ознаки (схил / фронтон) у форматі атрибутів deck.gl, межі вершин кожного завдання і висота коника.
 import { buildRoof, type Pt } from './roofs-geometry';
 
@@ -13,6 +13,7 @@ export interface RoofRequest {
   jobs: Uint32Array;          // індекси полігонів
   shapes: Uint8Array;         // код форми (ROOF_SHAPES)
   maxH: Float32Array;         // найбільша висота даху, м
+  exactH: Float32Array;       // висота даху з OSM (roof:height), м: дах масштабується до неї; 0 — немає
 }
 
 export interface RoofResponse {
@@ -37,7 +38,7 @@ function ringAt(starts: Uint32Array, v: number): number {
 }
 
 function handle(req: RoofRequest): RoofResponse {
-  const { positions: P, size, polygonStarts, ringStarts, jobs, shapes, maxH } = req;
+  const { positions: P, size, polygonStarts, ringStarts, jobs, shapes, maxH, exactH } = req;
   const pos: number[] = [];
   const nrm: number[] = [];
   const idx: number[] = [];
@@ -64,15 +65,18 @@ function handle(req: RoofRequest): RoofResponse {
       mesh = null; // вироджений контур — лишається пласка покрівля
     }
     if (!mesh) continue;
-    heights[j] = mesh.height;
+    // відома висота даху: розтягуємо по вертикалі (нормаль схилу (nx, ny, nz) → (nx, ny, nz / k))
+    const k = exactH[j] > 0 && mesh.height > 0.05 ? exactH[j] / mesh.height : 1;
+    heights[j] = mesh.height * k;
     const base = pos.length / 3;
     for (const i of mesh.idx) idx.push(base + i);
     const m = mesh.pos, n = mesh.nrm;
-    for (let i = 0, k = 0; i < m.length; i += 3, k++) {
-      pos.push(lon0 + m[i] / kx, lat0 + m[i + 1] / M_PER_DEG_LAT, m[i + 2]);
+    for (let i = 0, v = 0; i < m.length; i += 3, v++) {
+      pos.push(lon0 + m[i] / kx, lat0 + m[i + 1] / M_PER_DEG_LAT, m[i + 2] * k);
+      const nz = n[i + 2] / k, l = Math.hypot(n[i], n[i + 1], nz) || 1;
       nrm.push(
-        Math.round(n[i] * 127.5 + 127.5), Math.round(n[i + 1] * 127.5 + 127.5), Math.round(n[i + 2] * 127.5 + 127.5),
-        mesh.wall[k] ? 2 : 1,
+        Math.round((n[i] / l) * 127.5 + 127.5), Math.round((n[i + 1] / l) * 127.5 + 127.5), Math.round((nz / l) * 127.5 + 127.5),
+        mesh.wall[v] ? 2 : 1,
       );
     }
   }

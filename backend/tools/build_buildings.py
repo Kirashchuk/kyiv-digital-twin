@@ -8,7 +8,7 @@
    (gzip усередині, браузер читає потрібні тайли запитами діапазонів):
    * кожна будівля потрапляє цілою в тайл свого центроїда (без розрізів на межах);
    * z12–13: спрощена геометрія, лише objectid, поверховість і джерело висоти;
-   * z14–15: повна геометрія, поверховість і адреса;
+   * z14–15: повна геометрія, поверховість і адреса; на z14 — LoD2: частини будівель OSM (tools/parts.py);
    * порожні тайли не зберігаються (архів сам повідомляє, що тайла немає).
 4. Пише tiles/buildings/meta.json: дата знімка, кількість будівель, розміри тайлів, джерела висот
    і точність оцінки.
@@ -37,7 +37,9 @@ from shapely.geometry import shape
 
 from app.config import BASE_DIR, settings
 from tools.coverage import shelter_distances
-from tools.heights import resolve_heights
+from tools.build_appearance import ROOF_SHAPES
+from tools.heights import model_height, resolve_heights
+from tools.parts import assign_parts, load_parts
 
 URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/0/query"
 FIELDS = ["objectid", "floors", "street_type_text", "street_name", "num_addr", "district"]
@@ -108,6 +110,13 @@ async def download() -> int:
                 n += 1
     print(f"Вивантажено {n} будівель за {time.time() - t:.0f} с → {RAW}")
     return n
+
+
+# LoD2 — частини будівель OSM замість однієї призми (tools/parts.py), лише на найдетальнішому рівні
+PARTS_ZOOM = 14
+# Властивості частини в тайлі: mh — низ, м; rs — форма даху (код ROOF_SHAPES + 1); rh — висота даху, м;
+# wc, rc — кольори стін і даху (0xRRGGBB + 1); part = 1. Верх частини (до верху даху) — у h, як виміряна висота.
+PART_KEYS = ("mh", "rs", "rh", "wc", "rc", "part")
 
 
 # ------------------------------------------------------------------ тайли
@@ -201,6 +210,9 @@ def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> tuple
                         fp["sd"] = p["sd"]
                     if lod["attrs"] and p["addr"]:
                         fp["addr"] = p["addr"]
+                    for key in PART_KEYS:  # частина будівлі OSM (LoD2, лише z14): низ, форма й висота даху, кольори
+                        if p.get(key):
+                            fp[key] = p[key]
                     feats.append({"geometry": g, "properties": fp})
                 data = mapbox_vector_tile.encode(
                     [{"name": "buildings", "features": feats}],
@@ -242,7 +254,9 @@ def write_pmtiles(tiles: dict[tuple[int, int, int], bytes], path: Path) -> int:
         }, {
             "name": "Будівлі Києва", "attribution": "ГІС Києва; висоти частково © учасники OpenStreetMap (ODbL)",
             "vector_layers": [{"id": "buildings", "fields": {"objectid": "Number", "floors": "Number", "h": "Number",
-                                                             "src": "String", "sd": "Number", "addr": "String"}}],
+                                                             "src": "String", "sd": "Number", "addr": "String",
+                                                             "mh": "Number", "rs": "Number", "rh": "Number",
+                                                             "wc": "Number", "rc": "Number", "part": "Number"}}],
         })
     tmp.replace(path)
     return path.stat().st_size
@@ -269,8 +283,35 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 — без укриттів тайли все одно корисні
         print(f"Покриття укриттями не пораховано: {exc}", file=sys.stderr)
         crep = None
+    # LoD2: частини будівель OSM (tools/parts.py) — на тайлах z14 замість цілої будівлі або над нею
+    preport = None
+    geoms_d, props_d = geoms, props
+    try:
+        m = hrep["model"]
+        tops = np.where(np.isfinite(explicit_h), explicit_h, model_height(floors, m["a"], m["b"]))
+        parts, psrc = load_parts(refresh)
+        replaced, pfeat, preport = assign_parts(geoms, tops, parts)
+        preport["source"] = psrc
+        keep = np.array([i not in replaced for i in range(len(props))])
+        extra_g, extra_p = [], []
+        for g, gi, top, low, rh, rec in pfeat:
+            par = props[gi]
+            lv = rec["levels"]
+            extra_g.append(g)
+            extra_p.append({**par, "floors": int(lv) if lv == lv and lv >= 1 else par["floors"], "h": round(top, 1),
+                            "mh": round(low, 1), "rs": ROOF_SHAPES.index(rec["roof_shape"]) + 1 if rec["roof_shape"] else 0,
+                            "rh": round(rh, 1) if rh == rh else 0, "wc": rec["wall"], "rc": rec["roof"], "part": 1})
+        geoms_d = np.concatenate([geoms[keep], np.array(extra_g, dtype=object)])
+        props_d = [p for p, k in zip(props, keep) if k] + extra_p
+        print(f"Частини будівель ({psrc}): {preport['parts_used']} частин; замінено будівель — "
+              f"{preport['buildings_replaced_by_parts']}, з частинами над будівлею — {preport['buildings_with_protruding_parts']}")
+    except Exception as exc:  # noqa: BLE001 — без частин лишається LoD1
+        print(f"Частини будівель OSM не додано: {str(exc)[:200]}", file=sys.stderr)
     print(f"Будую тайли z{zooms}…")
-    tiles, stats = build_tiles(geoms, props, zooms)
+    tiles, stats = build_tiles(geoms, props, [z for z in zooms if z < PARTS_ZOOM])
+    t14, s14 = build_tiles(geoms_d, props_d, [z for z in zooms if z >= PARTS_ZOOM])
+    tiles.update(t14)
+    stats.update(s14)
     OUT.mkdir(parents=True, exist_ok=True)
     for old_dir in [d for d in OUT.iterdir() if d.is_dir() and d.name.isdigit()]:  # тайли-файли версії 0.2
         shutil.rmtree(old_dir)
@@ -285,6 +326,7 @@ def main() -> None:
         "source": "ГІС Києва, KYIV_API/Адреси_полі/FeatureServer/0", "lod": {str(z): v for z, v in LOD.items()},
         "zooms": {str(z): v for z, v in stats.items()},
         "heights": hrep,
+        "parts": preport,
         "coverage": crep,
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
