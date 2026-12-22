@@ -3,6 +3,7 @@
 // завдань (полігон, форма, найбільша або відома висота даху); вихід — вершини в градусах з висотою над карнизом, нормалі
 // й ознаки (схил / фронтон) у форматі атрибутів deck.gl, межі вершин кожного завдання і висота коника.
 import { buildRoof, type Pt } from './roofs-geometry';
+import { FLAT_DETAILS, flatDetails } from './roof-details';
 
 export interface RoofRequest {
   id: number;
@@ -14,12 +15,13 @@ export interface RoofRequest {
   shapes: Uint8Array;         // код форми (ROOF_SHAPES)
   maxH: Float32Array;         // найбільша висота даху, м
   exactH: Float32Array;       // висота даху з OSM (roof:height), м: дах масштабується до неї; 0 — немає
+  floors: Uint8Array;         // поверховість (для деталей плаского даху)
 }
 
 export interface RoofResponse {
   id: number;
   positions: Float64Array;   // lon, lat, z над карнизом (м)
-  normals: Uint8Array;       // nx, ny, nz (0…255 ↔ −1…1), вид: 1 — схил, 2 — фронтон / вертикальна стінка
+  normals: Uint8Array;       // nx, ny, nz (0…255 ↔ −1…1), вид: 1 — схил, 2 — фронтон / вертикальна стінка, 3 — верх парапету чи надбудови
   indices: Uint32Array;      // трикутники (індекси вершин даху в межах тайла)
   starts: Uint32Array;       // перша вершина кожного завдання (+ кінець)
   heights: Float32Array;     // висота коника над карнизом, м (0 — дах не вдалося побудувати)
@@ -57,6 +59,18 @@ function handle(req: RoofRequest): RoofResponse {
         ring.push([(P[v * size] - lon0) * kx, (P[v * size + 1] - lat0) * M_PER_DEG_LAT]);
       }
       rings.push(ring);
+    }
+    if (shapes[j] === FLAT_DETAILS) {
+      let d = null;
+      try { d = flatDetails(rings, req.floors[j], Math.round((lon0 + lat0) * 1e6)); } catch { /* складний контур — без деталей */ }
+      if (!d) continue;
+      const base = pos.length / 3;
+      for (const i of d.idx) idx.push(base + i);
+      for (let i = 0, v = 0; i < d.pos.length; i += 3, v++) {
+        pos.push(lon0 + d.pos[i] / kx, lat0 + d.pos[i + 1] / M_PER_DEG_LAT, d.pos[i + 2]);
+        nrm.push(Math.round(d.nrm[i] * 127.5 + 127.5), Math.round(d.nrm[i + 1] * 127.5 + 127.5), Math.round(d.nrm[i + 2] * 127.5 + 127.5), d.kind[v]);
+      }
+      continue;
     }
     let mesh = null;
     try {

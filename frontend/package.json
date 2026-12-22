@@ -1,13 +1,14 @@
 {
   "name": "kyiv-digital-twin-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:static": "tsc --noEmit && VITE_STATIC=1 vite build --outDir dist-static",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@deck.gl/core": "9.4",

@@ -1,10 +1,11 @@
-// Панель «Маршрути»: вид транспорту, пошук маршруту, легенда і показники районів; картки маршруту, ділянки, зупинки.
+// Панель «Маршрути» на вкладці «Карта»: вид транспорту, пошук маршруту, легенда і показники районів; картки маршруту, ділянки, зупинки.
 import type { PickingInfo } from '@deck.gl/core';
 import {
   DENSITY, MODES, compareGroups, dirLabel, dirStops, ensureRoutes, groupLabel, groupsSummary, modeOf, routeBounds, routes,
   searchRoutes, sharing, terminals, type RouteGroup, type Seg, type Stop,
 } from '../routes';
 import { state, emit, esc, modeBadge, toast } from '../state';
+import { openTab } from './tabs';
 
 const num = (v: number) => v.toLocaleString('uk-UA');
 const dot = (color: string) => `<span class="mdot" style="background:${color}"></span>`;
@@ -45,7 +46,7 @@ export function renderRoutesPanel() {
       <details class="small"><summary>Зупинки й маршрути за районами</summary><div id="route-districts"></div></details>
       <p class="hint small">Знімок ${esc(routes.snapshot_at.slice(0, 10))}: ${num(routes.totals.routes)} маршрутів,
         ${num(routes.totals.stops)} зупинок, ${num(routes.totals.segments)} ділянок між зупинками. ${modeBadge('snapshot', false)}
-        <br/>Оновити: <code>python -m tools.build_routes</code></p>`;
+</p>`;
     renderDistricts();
   }
   const m = state.routeMode;
@@ -83,7 +84,7 @@ function renderDistricts() {
     Площа й населення — з ГІС Києва (Святошинський — без населення). Без метро.</p>`;
 }
 
-/** Виділити маршрут: обидва напрямки на карті, картка праворуч, переліт до маршруту. */
+/** Виділити маршрут: обидва напрямки на карті, картка в панелі, переліт до маршруту. */
 export async function selectRoute(key: string, fly = true) {
   await ensureRoutes();
   const g = routes!.groups.get(key);
@@ -100,12 +101,12 @@ export async function selectRoute(key: string, fly = true) {
 function clearSelection() {
   state.routeSel = null;
   renderRoutesPanel(); emit();
-  document.getElementById('tab-object')!.innerHTML = '<p class="hint">Виділення маршруту знято.</p>';
+  openTab('map');
 }
 
 function openObjectTab() {
-  document.querySelector<HTMLButtonElement>('[data-tab=object]')!.click();
-  return document.getElementById('tab-object')!;
+  openTab('object');
+  return document.getElementById('object-body')!;
 }
 
 const routeButtons = (keys: Iterable<string>) => [...keys].map((k) => routes!.groups.get(k)!).filter(Boolean)

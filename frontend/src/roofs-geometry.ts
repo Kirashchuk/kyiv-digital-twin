@@ -485,13 +485,15 @@ function planesRoof(m: MeshBuilder, frame: Frame, footprint: Pt[], planes: Plane
 }
 
 // ------------------------------------------------------------------ куполи
-function domeRoof(m: MeshBuilder, ring: Pt[], onion: boolean): number {
+/** tower — баня не на весь дах, а на барабані: [радіус бані, з якої висоти починається барабан, висота верху барабана]. */
+function domeRoof(m: MeshBuilder, ring: Pt[], onion: boolean, tower?: [number, number, number]): number {
   const A = Math.abs(signedArea(ring));
   let cx = 0, cy = 0;
   for (const p of ring) { cx += p[0]; cy += p[1]; }
   cx /= ring.length; cy /= ring.length;
-  const r = Math.sqrt(A / Math.PI);
-  const seg = 16, rings = onion ? 8 : 5;
+  const r = tower?.[0] ?? Math.sqrt(A / Math.PI);
+  const seg = 16;
+  let rings = onion ? 8 : 5;
   // профіль: (радіус, висота) від основи до верхівки
   const prof: Pt[] = [];
   for (let i = 0; i <= rings; i++) {
@@ -504,6 +506,11 @@ function domeRoof(m: MeshBuilder, ring: Pt[], onion: boolean): number {
       const ang = s * Math.PI / 2;
       prof.push([r * Math.cos(ang), r * 0.9 * Math.sin(ang)]);
     }
+  }
+  if (tower) {
+    for (const q of prof) q[1] += tower[2];
+    prof.unshift([r * 0.98, tower[1]], [r * 0.86, tower[2]]);     // легкий конус: прямовисна стінка не має площі в плані
+    rings += 2;
   }
   for (let i = 0; i < rings; i++) {
     const [r0, z0] = prof[i], [r1, z1] = prof[i + 1];
@@ -522,6 +529,12 @@ function domeRoof(m: MeshBuilder, ring: Pt[], onion: boolean): number {
     }
   }
   return prof[rings][1];
+}
+
+function joinMeshes(a: RoofMesh, b: RoofMesh): RoofMesh {
+  const n = a.pos.length / 3;
+  return { pos: [...a.pos, ...b.pos], nrm: [...a.nrm, ...b.nrm], wall: [...a.wall, ...b.wall], idx: [...a.idx, ...b.idx.map((i) => i + n)],
+    height: Math.max(a.height, b.height) };
 }
 
 // ------------------------------------------------------------------ головна функція
@@ -556,6 +569,13 @@ export function buildRoof(rings: Pt[][], opt: RoofOptions): RoofMesh | null {
   const m = new MeshBuilder();
   const name = ROOF_SHAPES[shape];
   if (name === 'dome' || name === 'onion') {
+    // Позначка «баня» на храмі стосується верху, а не всього даху: понад 80 м² — скатний дах і баня на барабані посередині
+    if (name === 'onion' && area > 80) {
+      const body = buildRoof(rings, { ...opt, shape: SHAPE.hipped });
+      const base = body?.height ?? 0, r = Math.min(4.2, Math.max(1.8, 0.16 * Math.sqrt(area)));
+      const h = domeRoof(m, outer, true, [r, base * 0.4, base + r * 1.1]);
+      return body ? joinMeshes(body, m.mesh(h)) : m.mesh(h);
+    }
     const h = domeRoof(m, outer, name === 'onion');
     return m.pos.length ? m.mesh(h) : null;
   }

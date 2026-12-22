@@ -1,27 +1,22 @@
-// 3D-дерева в лісах, парках, скверах і на кладовищах — з відкритих даних підкладки (OpenStreetMap через
-// OpenMapTiles/OpenFreeMap: landcover wood/grass, park, landuse cemetery). Окремих дерев у цих тайлах немає,
-// тож дерева розсіюються детерміновано: світова сітка з кроком за типом зелені, точка в клітинці — за хешем,
-// лишаються ті, що всередині полігону. Та сама клітинка завжди дає те саме дерево, тож під час руху карти
-// ліс не «перемішується». Показуються з масштабу 14,5 у радіусі ~2 км від центру виду.
+// 3D-дерева там, де їх видно зі супутника: клас зелені Sentinel-2 (ground.ts) для кожного пікселя ≈ 12 м, зокрема
+// у дворах, на бульварах і схилах, а не лише в позначених в OSM парках. Самих стовбурів на знімку 10 м не видно, тож
+// точне місце, розмір і порода — правдоподібні, а не виміряні. Дерева не ростуть на будинках, дорогах і воді (маска з
+// контурів будівель і доріг підкладки). Показуються з масштабу 14,5 у радіусі до 2,4 км від центру виду.
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type * as maplibregl from 'maplibre-gl';
+import { ensureGreen, greenAt } from './ground';
 
-type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean };
+type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean; far: boolean };
 
 const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
 const KY = 110540;
 const ORIGIN = [30, 50];
-const MAX_TREES = 45000;
+const MAX_TREES = 32000;
 const MIN_ZOOM = 14.5;
-
-/** Крок сітки, м, і частка хвойних — за типом зелені. */
-const KINDS = {
-  wood: { cell: 11, conifer: 0.35 },
-  park: { cell: 15, conifer: 0.12 },
-  cemetery: { cell: 14, conifer: 0.25 },
-  grass: { cell: 40, conifer: 0.1 },
-} as const;
-type Kind = keyof typeof KINDS;
+const CELL = 9;                  // крок сітки, м
+/** Частка клітинок з деревом за класом зелені: немає, трава, окремі дерева, густі крони. */
+const DENSITY = [0, 0.05, 0.6, 0.92];
+const NEAR_M = 650;              // ближче — детальніша крона
 
 function hash2(x: number, y: number, k: number) {
   let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(k, 0x9e3779b9);
@@ -39,33 +34,44 @@ function inRing(x: number, y: number, ring: number[][]) {
 }
 const inPolygon = (x: number, y: number, rings: number[][][]) => inRing(x, y, rings[0]) && !rings.slice(1).some((r) => inRing(x, y, r));
 
-const GREENS: [number, number, number][] = [[86, 128, 62], [74, 116, 58], [98, 138, 70], [66, 104, 54], [110, 142, 74], [80, 120, 70]];
-const CONIFER: [number, number, number][] = [[52, 88, 58], [46, 80, 52], [60, 96, 62]];
+const GREENS: [number, number, number][] = [[92, 112, 66], [82, 104, 62], [102, 120, 72], [76, 96, 58], [112, 124, 76], [88, 108, 70]];
+const CONIFER: [number, number, number][] = [[66, 86, 62], [58, 78, 56], [74, 92, 64]];
 
 // ------------------------------------------------------------------ сітки дерев
-/** Ікосфера (1 поділ) з легким «шумом» вершин — округла крона; плюс шестигранний стовбур. */
-function broadleafMesh() {
-  const t = (1 + Math.sqrt(5)) / 2;
-  let v: number[][] = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
-  let f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
-  const mid = new Map<string, number>();
-  const m = (a: number, b: number) => {
-    const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-    if (!mid.has(key)) { v.push(v[a].map((x, i) => (x + v[b][i]) / 2)); mid.set(key, v.length - 1); }
-    return mid.get(key)!;
+const ICO: { v: number[][]; f: number[][] } = (() => {
+  const t = (1 + Math.sqrt(5)) / 2, l = Math.hypot(1, t);
+  return {
+    v: [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map((p) => p.map((x) => x / l)),
+    f: [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]],
   };
-  f = f.flatMap(([a, b, c]) => { const ab = m(a, b), bc = m(b, c), ca = m(c, a); return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]; });
-  v = v.map((p, i) => { const l = Math.hypot(...p); const k = (0.9 + 0.2 * hash2(i, 7, 3)) / l; return p.map((x) => x * k); });
-  // крона: центр на висоті 0.62, радіус 0.42 (у частках висоти дерева); стовбур — до 0.35
+})();
+
+/** Кулясті «жмути» листя: [x, y, z, радіус, стиснення по висоті] у частках висоти дерева. */
+type Blob = [number, number, number, number, number];
+const CROWN: Blob[] = [[0, 0, 0.66, 0.36, 0.9], [0.2, 0.08, 0.52, 0.26, 0.85], [-0.17, 0.15, 0.5, 0.27, 0.85], [-0.02, -0.21, 0.55, 0.26, 0.9]];
+const CROWN_FAR: Blob[] = [[0, 0, 0.6, 0.42, 0.95]];
+
+/**
+ * Крона з кількох неоднакових жмутів листя (одна куля виглядала «льодяником»), знизу темніша — як у власній тіні;
+ * нормалі — від центру крони, тож жмути освітлюються як одне дерево. Стовбур — лише в ближніх.
+ */
+function broadleafMesh(blobs: Blob[], trunk: boolean) {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
-  for (const p of v) {
-    pos.push(p[0] * 0.42, p[1] * 0.42, 0.62 + p[2] * 0.38);
-    const l = Math.hypot(...p); nor.push(p[0] / l, p[1] / l, p[2] / l);
-    col.push(1, 1, 1);
-  }
-  for (const tri of f) idx.push(...tri);
-  addTrunk(pos, nor, col, idx, 0.045, 0.32);
+  blobs.forEach(([bx, by, bz, r, sq], b) => {
+    const base = pos.length / 3;
+    ICO.v.forEach((p, i) => {
+      const k = r * (0.86 + 0.28 * hash2(i, b, 3));
+      const x = bx + p[0] * k, y = by + p[1] * k, z = bz + p[2] * k * sq;
+      pos.push(x, y, z);
+      const n = [x * 0.6 + p[0] * 0.4, y * 0.6 + p[1] * 0.4, (z - 0.42) * 0.8 + p[2] * 0.4], l = Math.hypot(...n) || 1;
+      nor.push(n[0] / l, n[1] / l, n[2] / l);
+      const v = 0.56 + 0.5 * Math.min(1, Math.max(0, (z - 0.25) / 0.7)) + 0.08 * (hash2(i, b, 9) - 0.5);
+      col.push(v, v, v * 0.94);
+    });
+    for (const [a, c, d] of ICO.f) idx.push(base + a, base + c, base + d);
+  });
+  if (trunk) addTrunk(pos, nor, col, idx, 0.028, 0.32);
   return mesh(pos, nor, col, idx);
 }
 
@@ -117,91 +123,147 @@ const mesh = (pos: number[], nor: number[], col: number[], idx: number[]) => ({
   indices: { value: new Uint16Array(idx), size: 1 },
 });
 
-const BROADLEAF = broadleafMesh();
+const BROADLEAF = broadleafMesh(CROWN, true);
+const BROADLEAF_FAR = broadleafMesh(CROWN_FAR, false);
 const CONIFER_MESH = coniferMesh();
+
+// ------------------------------------------------------------------ де не можна садити
+/** Маска забудови й доріг довкола центру: крок 3 м, 1 — зайнято. Малюється на полотні з контурів тайлів будівель. */
+const MASK_M = 3;
+export interface Footprints { pos: Float64Array; rings: ArrayLike<number>; count: number }
+const ROAD_W: Record<string, number> = { motorway: 28, trunk: 25, primary: 20, secondary: 15, tertiary: 12, minor: 8, service: 5, rail: 6, transit: 5 };
+
+function buildMask(map: maplibregl.Map, cx: number, cy: number, radius: number, footprints: Footprints[]) {
+  const n = Math.ceil((2 * radius) / MASK_M);
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  const X = (lng: number) => ((lng - ORIGIN[0]) * KX - cx + radius) / MASK_M;
+  const Y = (lat: number) => ((lat - ORIGIN[1]) * KY - cy + radius) / MASK_M;
+  g.fillStyle = g.strokeStyle = '#fff';
+  g.lineJoin = g.lineCap = 'round';
+  g.lineWidth = 4 / MASK_M;                       // відступ крони від стіни ≈ 2 м
+  g.beginPath();
+  for (const f of footprints) {
+    for (let r = 0; r + 1 < f.rings.length && f.rings[r + 1] <= f.count; r++) {
+      const v0 = f.rings[r], v1 = f.rings[r + 1];
+      const x0 = X(f.pos[v0 * 3]), y0 = Y(f.pos[v0 * 3 + 1]);
+      if (x0 < -40 || y0 < -40 || x0 > n + 40 || y0 > n + 40) continue;
+      g.moveTo(x0, y0);
+      for (let v = v0 + 1; v < v1; v++) g.lineTo(X(f.pos[v * 3]), Y(f.pos[v * 3 + 1]));
+    }
+  }
+  g.fill(); g.stroke();                          // контури дір у тайлах ідуть у зворотному напрямку — двори лишаються вільними
+  const roads = new Map<number, number[][][]>();
+  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' })) {
+    const w = ROAD_W[f.properties.class as string];
+    if (!w || f.properties.brunnel === 'tunnel') continue;
+    const t = f.geometry;
+    const lines = t.type === 'LineString' ? [t.coordinates] : t.type === 'MultiLineString' ? t.coordinates : [];
+    const width = f.properties.oneway === 1 ? w * 0.6 : w;
+    (roads.get(width) ?? roads.set(width, []).get(width)!).push(...lines);
+  }
+  for (const [w, lines] of roads) {
+    g.lineWidth = (w + 2) / MASK_M;
+    g.beginPath();
+    for (const l of lines) l.forEach(([lng, lat], i) => (i ? g.lineTo(X(lng), Y(lat)) : g.moveTo(X(lng), Y(lat))));
+    g.stroke();
+  }
+  g.fillStyle = '#fff';
+  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'water' })) {
+    const t = f.geometry;
+    const polys = t.type === 'Polygon' ? [t.coordinates] : t.type === 'MultiPolygon' ? t.coordinates : [];
+    g.beginPath();
+    for (const rings of polys) for (const ring of rings) ring.forEach(([lng, lat], i) => (i ? g.lineTo(X(lng), Y(lat)) : g.moveTo(X(lng), Y(lat))));
+    g.fill('evenodd');
+  }
+  const px = g.getImageData(0, 0, n, n).data;
+  return (x: number, y: number) => {
+    const ix = Math.floor((x - cx + radius) / MASK_M), iy = Math.floor((y - cy + radius) / MASK_M);
+    return ix < 0 || iy < 0 || ix >= n || iy >= n || px[(iy * n + ix) * 4 + 3] > 90;
+  };
+}
 
 // ------------------------------------------------------------------ розсіювання
 let trees: Tree[] = [];
 let layersCache: Tree[][] = [];
 let version = 0;
 
-function scatter(map: maplibregl.Map): Tree[] {
+const viewRadius = (zoom: number) => Math.min(2400, 1700 * 2 ** (16 - zoom));
+
+/**
+ * Дерева за виміряною зеленню: світова сітка з кроком 9 м; у клітинці з густими кронами дерево є майже завжди,
+ * з окремими деревами — трохи частіше ніж у кожній другій. Клітинка завжди дає те саме дерево.
+ */
+function scatter(map: maplibregl.Map, footprints: Footprints[]): Tree[] {
   if (map.getZoom() < MIN_ZOOM || !map.getSource('openmaptiles')) return [];
   const c = map.getCenter();
-  const radius = Math.min(2600, 1800 * 2 ** (16 - map.getZoom()));
+  const radius = viewRadius(map.getZoom());
   const cx = (c.lng - ORIGIN[0]) * KX, cy = (c.lat - ORIGIN[1]) * KY;
-  const groups: [Kind, any[]][] = [
-    ['wood', map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['==', ['get', 'class'], 'wood'] })],
-    ['park', [
-      ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'park' }),
-      ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['all', ['==', ['get', 'class'], 'grass'], ['in', ['get', 'subclass'], ['literal', ['park', 'garden', 'village_green', 'recreation_ground']]]] }),
-    ]],
-    ['cemetery', map.querySourceFeatures('openmaptiles', { sourceLayer: 'landuse', filter: ['==', ['get', 'class'], 'cemetery'] })],
-    ['grass', map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['all', ['==', ['get', 'class'], 'grass'], ['!', ['in', ['get', 'subclass'], ['literal', ['park', 'garden', 'village_green', 'recreation_ground', 'golf_course', 'allotments']]]]] })],
-  ];
-  const seen = new Set<string>();
+  const blocked = buildMask(map, cx, cy, radius, footprints);
+  // хвойні — лише там, де OSM позначає ліс: у Києві це переважно соснові масиви на околицях
+  const woods: { rings: number[][][]; box: number[] }[] = [];
+  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['==', ['get', 'class'], 'wood'] })) {
+    const g = f.geometry;
+    for (const rings of g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []) {
+      const xs = rings[0].map((p) => p[0]), ys = rings[0].map((p) => p[1]);
+      woods.push({ rings, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+    }
+  }
+  const inWood = (x: number, y: number) => woods.some((w) => x >= w.box[0] && x <= w.box[2] && y >= w.box[1] && y <= w.box[3] && inPolygon(x, y, w.rings));
   const out: Tree[] = [];
   const onTerrain = !!map.getTerrain(); // з рельєфом — дерево на поверхні землі (висота вже з перебільшенням)
-  for (const [kind, feats] of groups) {
-    const { cell, conifer } = KINDS[kind];
-    const k = Object.keys(KINDS).indexOf(kind);
-    for (const f of feats) {
-      const g = f.geometry;
-      const polys: number[][][][] = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
-      for (const rings of polys) {
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const [lng, lat] of rings[0]) {
-          const x = (lng - ORIGIN[0]) * KX, y = (lat - ORIGIN[1]) * KY;
-          x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-        }
-        x0 = Math.max(x0, cx - radius); x1 = Math.min(x1, cx + radius);
-        y0 = Math.max(y0, cy - radius); y1 = Math.min(y1, cy + radius);
-        if (x0 > x1 || y0 > y1) continue;
-        for (let iy = Math.floor(y0 / cell); iy <= Math.floor(y1 / cell); iy++) {
-          for (let ix = Math.floor(x0 / cell); ix <= Math.floor(x1 / cell); ix++) {
-            const key = `${k}:${ix}:${iy}`;
-            if (seen.has(key)) continue;
-            const r1 = hash2(ix, iy, k), r2 = hash2(iy, ix, k + 11);
-            const x = (ix + 0.1 + 0.8 * r1) * cell, y = (iy + 0.1 + 0.8 * r2) * cell;
-            if ((x - cx) ** 2 + (y - cy) ** 2 > radius * radius) continue;
-            const lng = ORIGIN[0] + x / KX, lat = ORIGIN[1] + y / KY;
-            if (!inPolygon(lng, lat, rings)) continue;
-            seen.add(key);
-            const r3 = hash2(ix + 7, iy - 3, k + 5);
-            const con = r3 < conifer;
-            const h = con ? 13 + 10 * r1 : 8 + 9 * r2;
-            const pal = con ? CONIFER : GREENS;
-            out.push({ p: [lng, lat, onTerrain ? map.queryTerrainElevation([lng, lat]) ?? 0 : 0], h, s: con ? h * 0.75 : h * (0.7 + 0.25 * r3), c: pal[Math.floor(r1 * 997) % pal.length], con });
-          }
-        }
-      }
+  const near2 = NEAR_M * NEAR_M;
+  for (let iy = Math.floor((cy - radius) / CELL); iy <= (cy + radius) / CELL; iy++) {
+    for (let ix = Math.floor((cx - radius) / CELL); ix <= (cx + radius) / CELL; ix++) {
+      const r1 = hash2(ix, iy, 1), r2 = hash2(iy, ix, 12);
+      const x = (ix + 0.08 + 0.84 * r1) * CELL, y = (iy + 0.08 + 0.84 * r2) * CELL;
+      const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+      if (d2 > radius * radius) continue;
+      const lng = ORIGIN[0] + x / KX, lat = ORIGIN[1] + y / KY;
+      const g = greenAt(lng, lat);
+      if (!g) continue;
+      const r3 = hash2(ix + 7, iy - 3, 6);
+      if (r3 > DENSITY[g] || blocked(x, y)) continue;
+      const r4 = hash2(ix - 5, iy + 9, 3);
+      const con = r4 < 0.6 && g === 3 && inWood(lng, lat);
+      const h = con ? 15 + 9 * r1 : g === 3 ? 10 + 9 * r2 : 6 + 7 * r2;
+      const pal = con ? CONIFER : GREENS;
+      const k = 0.88 + 0.24 * hash2(ix, iy, 21);      // дерева різні за тоном, інакше ліс виглядає візерунком
+      const col = pal[Math.floor(r1 * 997) % pal.length].map((v) => Math.min(255, Math.round(v * k))) as [number, number, number];
+      out.push({ p: [lng, lat, onTerrain ? map.queryTerrainElevation([lng, lat]) ?? 0 : 0], h, s: con ? h * 0.55 : h * (0.62 + 0.28 * r4), c: col, con, far: d2 > near2 });
     }
   }
   if (out.length > MAX_TREES) {
-    out.sort((a, b) => ((a.p[0] - c.lng) * KX) ** 2 + ((a.p[1] - c.lat) * KY) ** 2 - (((b.p[0] - c.lng) * KX) ** 2 + ((b.p[1] - c.lat) * KY) ** 2));
+    const d = (t: Tree) => ((t.p[0] - c.lng) * KX) ** 2 + ((t.p[1] - c.lat) * KY) ** 2;
+    out.sort((a, b) => d(a) - d(b));
     out.length = MAX_TREES;
   }
   return out;
 }
 
+let schedule: () => void = () => {};
+/** Перерахувати дерева (з'явилися нові тайли будівель тощо). */
+export const refreshTrees = () => schedule();
+
 /** Перераховує дерева після руху карти (з затримкою) і просить перемалювати шари. */
-export function initTrees(map: maplibregl.Map, rerender: () => void) {
+export function initTrees(map: maplibregl.Map, footprints: () => Footprints[], rerender: () => void) {
   let timer = 0;
-  const update = () => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      const next = scatter(map);
-      if (!next.length && !trees.length) return;
-      trees = next;
-      version++;
-      layersCache = [];
-      rerender();
-    }, 250);
+  const update = async () => {
+    if (map.getZoom() >= MIN_ZOOM) { const c = map.getCenter(); await ensureGreen(c.lng, c.lat, viewRadius(map.getZoom())); }
+    if (map.isMoving()) return;                        // новий рух: дерева перерахує наступний moveend
+    const next = scatter(map, footprints());
+    if (!next.length && !trees.length) return;
+    trees = next;
+    version++;
+    layersCache = [];
+    rerender();
   };
-  map.on('moveend', update);
-  map.on('sourcedata', (e: any) => { if ((e.sourceId === 'openmaptiles' || (e.sourceId === 'dem' && map.getTerrain())) && e.isSourceLoaded && e.tile) update(); });
-  map.on('terrain', update);
-  update();
+  schedule = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void update(), 250); };
+  map.on('moveend', schedule);
+  map.on('sourcedata', (e: any) => { if ((e.sourceId === 'openmaptiles' || (e.sourceId === 'dem' && map.getTerrain())) && e.isSourceLoaded && e.tile) schedule(); });
+  map.on('terrain', schedule);
+  schedule();
 }
 
 export function treeCount() { return trees.length; }
@@ -209,17 +271,15 @@ export function treeCount() { return trees.length; }
 /** Шари дерев (листяні й хвойні); ті самі об'єкти, доки дерева не перераховано, — без повторного завантаження в GPU. */
 const TREE_PROPS = {
   sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
-  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.6, diffuse: 0.7, shininess: 4, specularColor: [20, 24, 20] },
+  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.55, diffuse: 0.62, shininess: 2, specularColor: [8, 10, 8] },
 };
 
 export function treeLayers(): any[] {
   if (!trees.length) return [];
   // Дані кешуються, а шари створюються щоразу: deck.gl не дозволяє повторно додати вже знятий екземпляр
-  // шару (після вимкнення реалістичного режиму чи сценарію покриття), тоді як новий опис з тими самими
+  // шару (після вимкнення реалістичного режиму чи аналізу), тоді як новий опис з тими самими
   // даними нічого не перераховує.
-  if (!layersCache.length) layersCache = [trees.filter((t) => !t.con), trees.filter((t) => t.con)];
-  return [
-    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-broadleaf-${version}`, data: layersCache[0], mesh: BROADLEAF as any } as any),
-    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-conifer-${version}`, data: layersCache[1], mesh: CONIFER_MESH as any } as any),
-  ];
+  if (!layersCache.length) layersCache = [trees.filter((t) => !t.con && !t.far), trees.filter((t) => !t.con && t.far), trees.filter((t) => t.con)];
+  return ([['near', BROADLEAF], ['far', BROADLEAF_FAR], ['conifer', CONIFER_MESH]] as const).map(([id, m], i) =>
+    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-${id}-${version}`, data: layersCache[i], mesh: m as any } as any));
 }

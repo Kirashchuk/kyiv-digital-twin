@@ -267,6 +267,8 @@ def main() -> None:
     zooms = sorted(LOD)
     if refresh or not RAW.exists() or time.time() - RAW.stat().st_mtime > RAW_MAX_AGE_S:
         asyncio.run(download())
+    if "--raw-only" in sys.argv:  # лише вивантаження ГІС — для build_satellite і build_access без перебудови тайлів
+        return
     snapshot_at = datetime.fromtimestamp(RAW.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
     t = time.time()
     geoms, props = load_raw()

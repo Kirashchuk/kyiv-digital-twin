@@ -1,9 +1,13 @@
-// Скатні дахи 3D-будівель: вибір форми для кожної будівлі тайла (OSM або типова для класу, appearance.ts)
+// Дахи 3D-будівель (скатні, а також парапети й надбудови пласких): вибір форми для кожної будівлі тайла (OSM або типова для класу, appearance.ts)
 // і розрахунок трикутників у веб-воркерах (roofs-worker.ts). Дахи будуються лише для детальних тайлів:
 // на загальному виді міста їх не розгледіти, а розрахунок для 200 тис. будівель коштував би секунди.
 import { SHAPE } from './roofs-geometry';
 import { heightFor, roofShapeFor } from './appearance';
 import type { RoofRequest, RoofResponse } from './roofs-worker';
+import { FLAT_DETAILS } from './roof-details';
+
+/** Деталі плаского даху — для будівель від 3 поверхів. */
+const DETAILS_MIN_FLOORS = 3;
 
 /**
  * Найменший рівень тайлів з дахами: z14 (тайли 1024 px) — вид з масштабу ~14,5, де будинок — уже кілька пікселів.
@@ -60,15 +64,17 @@ export async function roofsFor(bin: any, z: number, signal?: AbortSignal): Promi
   const part = np.part?.value, rs = np.rs?.value, rh = np.rh?.value, mh = np.mh?.value;
   if (!oids) return null;
   const starts: ArrayLike<number> = pg.polygonIndices.value;
-  const jobs: number[] = [], shapes: number[] = [], maxH: number[] = [], exactH: number[] = [];
+  const jobs: number[] = [], shapes: number[] = [], maxH: number[] = [], exactH: number[] = [], fl: number[] = [];
   for (let p = 0; p + 1 < starts.length; p++) {
     const v = starts[p];
     const f = (floors && floors[v]) || 1;
-    const code = part && part[v] ? (rs && rs[v] > 0 ? rs[v] - 1 : 0) : SHAPE[roofShapeFor(oids[v], f)[0]];
-    if (!code) continue; // плаский дах (або невідома форма) — лишається верх призми
+    const isPart = !!(part && part[v]);
+    let code = isPart ? (rs && rs[v] > 0 ? rs[v] - 1 : 0) : SHAPE[roofShapeFor(oids[v], f)[0]] || 0;
+    if (!code && !isPart && f >= DETAILS_MIN_FLOORS) code = FLAT_DETAILS;
+    if (!code) continue; // низький плаский дах — лишається верх призми
     const wall = heightFor(f, h ? h[v] : 0) - (mh ? mh[v] : 0);
     const exact = rh && rh[v] > 0 ? rh[v] : 0;
-    jobs.push(p); shapes.push(code); maxH.push(exact || maxRoofHeight(wall)); exactH.push(exact);
+    jobs.push(p); fl.push(Math.min(255, f)); shapes.push(code); maxH.push(exact || maxRoofHeight(wall)); exactH.push(exact);
   }
   if (!jobs.length) return null;
   const req: RoofRequest = {
@@ -81,12 +87,13 @@ export async function roofsFor(bin: any, z: number, signal?: AbortSignal): Promi
     shapes: Uint8Array.from(shapes),
     maxH: Float32Array.from(maxH),
     exactH: Float32Array.from(exactH),
+    floors: Uint8Array.from(fl),
   };
   const res = await new Promise<RoofResponse | null>((resolve) => {
     waiting.set(req.id, resolve);
     signal?.addEventListener('abort', () => { waiting.delete(req.id); resolve(null); }, { once: true });
     worker().postMessage(req, [req.positions.buffer, req.polygonStarts.buffer, req.ringStarts.buffer, req.jobs.buffer,
-      req.shapes.buffer, req.maxH.buffer, req.exactH.buffer]);
+      req.shapes.buffer, req.maxH.buffer, req.exactH.buffer, req.floors.buffer]);
   });
   if (!res || signal?.aborted) return null;
   return { polygons: Uint32Array.from(jobs), heights: res.heights, positions: res.positions, normals: res.normals,

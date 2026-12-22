@@ -1,8 +1,8 @@
 // Підкладка двійника: власний стиль MapLibre на відкритих векторних тайлах OpenFreeMap (дані OpenStreetMap,
-// схема OpenMapTiles). Реалістичний вигляд: дороги справжньої ширини в метрах з тротуарами, розміткою
-// (крайові лінії, осьова, смуги), мости, трамвайні й залізничні колії, вода, газони, ліси, пішохідні зони;
-// кольори плавно змінюються від дня до ночі за висотою сонця. Аналітичний вигляд — темна стримана палітра,
-// на якій краще читаються дані.
+// схема OpenMapTiles). Реалістичний вигляд: колір землі — зі знімків Sentinel-2 (tiles/ground, tools/build_satellite.py:
+// без будинків, їх місце заповнено кольором двору), поверх — дороги справжньої ширини в метрах з тротуарами й розміткою,
+// мости, трамвайні й залізничні колії, вода; кольори плавно змінюються від дня до ночі за висотою сонця.
+// Аналітичний вигляд — світла приглушена палітра, на якій читаються дані.
 import type * as maplibregl from 'maplibre-gl';
 import type { StyleSpecification } from 'maplibre-gl';
 
@@ -17,28 +17,29 @@ type Key = (typeof KEYS)[number];
 type Palette = Record<Key, string>;
 
 const DAY: Palette = {
-  ground: '#dfdcd4', residential: '#e2ded6', industrial: '#d6d4cf', park: '#b3cd93', grass: '#bfd6a0', wood: '#8db275',
-  cemetery: '#bfd0aa', pitch: '#94c27e', sand: '#e9ddb6', wetland: '#b7cfb6', water: '#6f9fc4', waterLine: '#6f9fc4',
-  paving: '#d9d1c4', sidewalk: '#cbc7bf', asphalt: '#5f6368', asphaltMinor: '#74777b', service: '#85878a', path: '#d6ccbc',
-  bridge: '#8d8f92', marking: '#f4f4f0', markingYellow: '#f2d45c', rail: '#7d7a76', railTie: '#5b534b', tram: '#6c6a67',
-  runway: '#9a9b9d', building: '#cdc6bb', label: '#33373d', labelHalo: '#ffffff', labelWater: '#2f5f8a', boundary: '#8b8fa0',
-  sky: '#8fbde6', horizon: '#dbe8f2', fog: '#e3ebf2',
+  ground: '#c9c4b6', residential: '#cbc6b9', industrial: '#c4c0b5', park: '#93a672', grass: '#a3b082', wood: '#76895c',
+  cemetery: '#9aa883', pitch: '#8fae76', sand: '#d9cda6', wetland: '#93a583', water: '#5f7f8e', waterLine: '#6b8894',
+  paving: '#c4bdae', sidewalk: '#b9b3a6', asphalt: '#83827e', asphaltMinor: '#8c8a84', service: '#9c988e', path: '#bcb3a0',
+  bridge: '#a19d95', marking: '#eeece4', markingYellow: '#e2c869', rail: '#77726b', railTie: '#5e564d', tram: '#6f6b65',
+  runway: '#a3a19b', building: '#bdb6a9', label: '#2b2f31', labelHalo: '#f7f4ec', labelWater: '#24485a', boundary: '#7d7f86',
+  sky: '#8fb4d3', horizon: '#dfe6e8', fog: '#dde1dd',
 };
 const NIGHT: Palette = {
-  ground: '#1b2029', residential: '#1d222c', industrial: '#1a1e26', park: '#1d2b22', grass: '#202f25', wood: '#16251b',
-  cemetery: '#1e2a22', pitch: '#1f3324', sand: '#2b2a25', wetland: '#1c2a25', water: '#0d1a2a', waterLine: '#0d1a2a',
-  paving: '#2a2b2e', sidewalk: '#2c2e33', asphalt: '#2b2d31', asphaltMinor: '#2f3135', service: '#323438', path: '#2c2b2a',
-  bridge: '#3a3c40', marking: '#9a9a90', markingYellow: '#a58f3e', rail: '#34322f', railTie: '#26221e', tram: '#3a3835',
-  runway: '#333538', building: '#272c36', label: '#c9d1dc', labelHalo: '#0d1118', labelWater: '#6f93b8', boundary: '#4b5263',
-  sky: '#0a1222', horizon: '#1f2a3d', fog: '#141b28',
+  ground: '#1f2227', residential: '#202328', industrial: '#1d2024', park: '#1c241d', grass: '#20281f', wood: '#161d17',
+  cemetery: '#1d241e', pitch: '#223022', sand: '#2b2a25', wetland: '#1c2622', water: '#0f1821', waterLine: '#111c26',
+  paving: '#2c2c2c', sidewalk: '#2d2d2e', asphalt: '#34332f', asphaltMinor: '#33322f', service: '#2f2f2e', path: '#2c2b2a',
+  bridge: '#3d3b37', marking: '#8b887c', markingYellow: '#94824a', rail: '#34322f', railTie: '#26221e', tram: '#3a3835',
+  runway: '#333538', building: '#2a2c30', label: '#d3d3cb', labelHalo: '#14161a', labelWater: '#7d97a8', boundary: '#4b4f58',
+  sky: '#10151f', horizon: '#2a2d33', fog: '#1b1e23',
 };
+// Аналітичний вигляд — світла приглушена карта: читаються кольори даних, а не підкладка
 const ANALYTIC: Palette = {
-  ground: '#0b1220', residential: '#0d1524', industrial: '#0c1321', park: '#0f1f1c', grass: '#0f1e1c', wood: '#0d1c19',
-  cemetery: '#0f1d1c', pitch: '#10211d', sand: '#1a1d22', wetland: '#0f1d1f', water: '#0b2036', waterLine: '#0b2036',
-  paving: '#152033', sidewalk: '#131c2c', asphalt: '#1e293b', asphaltMinor: '#1a2434', service: '#172131', path: '#1a2333',
-  bridge: '#243247', marking: '#1e293b', markingYellow: '#1e293b', rail: '#273349', railTie: '#1b2536', tram: '#22304a',
-  runway: '#1e293b', building: '#1c2638', label: '#94a3b8', labelHalo: '#0b1220', labelWater: '#4a6c90', boundary: '#334155',
-  sky: '#0b1220', horizon: '#14203a', fog: '#0b1220',
+  ground: '#eceae4', residential: '#eceae4', industrial: '#e6e4de', park: '#dbe3d0', grass: '#e0e6d6', wood: '#d3ddc8',
+  cemetery: '#dde3d4', pitch: '#d7e0cc', sand: '#ebe5d3', wetland: '#d9e2d6', water: '#bccdd6', waterLine: '#bccdd6',
+  paving: '#e2dfd7', sidewalk: '#f3f1ec', asphalt: '#fbfaf7', asphaltMinor: '#f7f5f1', service: '#f3f1ec', path: '#e2ddd2',
+  bridge: '#d5d2ca', marking: '#fbfaf7', markingYellow: '#fbfaf7', rail: '#c9c5bc', railTie: '#d8d5cd', tram: '#d0ccc3',
+  runway: '#dcdad4', building: '#d9d5cc', label: '#4a4f50', labelHalo: '#f6f4ef', labelWater: '#557585', boundary: '#a5a59f',
+  sky: '#dfe6e8', horizon: '#eef0ee', fog: '#eceae4',
 };
 
 const mixHex = (a: string, b: string, t: number) => {
@@ -96,6 +97,22 @@ const ROADS: { id: string; classes: string[]; w: number; w1: number; minPx: numb
   { id: 'service', classes: ['service', 'track', 'raceway'], w: 4.5, w1: 4, minPx: 0.4, color: 'service', z: 14 },
 ];
 
+/** Прозорість площинних шарів OSM над знімком землі: знімок дає справжній колір, контур — чіткий край. */
+const OVER_PHOTO: Record<string, any> = {
+  'landuse-residential': 0, 'landuse-industrial': 0, 'landcover-grass': 0.12, park: 0.12,
+  'landcover-wood': ['interpolate', ['linear'], ['zoom'], 12, 0.1, 16, 0.35], 'landcover-wetland': 0.1, 'landcover-sand': 0.25,
+  'landuse-cemetery': 0.12, 'landuse-pitch': 0.6, water: ['interpolate', ['linear'], ['zoom'], 11, 0.45, 15, 0.8],
+};
+/** Знімок уночі: темний і майже без кольору. */
+const groundPaint = (sky: number) => ({
+  'raster-brightness-max': Math.round((0.17 + 0.83 * sky) * 100) / 100,
+  'raster-brightness-min': Math.round(0.1 * sky * 100) / 100,
+  'raster-saturation': Math.round((0.28 * sky - 0.45 * (1 - sky)) * 100) / 100,
+  // зблизька піксель 12 м — уже пляма: знімок поступається рівному кольору ґрунту
+  'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.95, 16.5, 0.78] as any,
+  'raster-contrast': -0.08,
+});
+
 type Binding = [layer: string, prop: string, key: Key];
 
 /** Стиль і перелік «шар → властивість → ключ палітри» для перемикання дня, ночі й аналітичного вигляду. */
@@ -109,10 +126,14 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
     layers.push(l);
   };
   const S = { source: 'openmaptiles' };
-  const fill = (id: string, sourceLayer: string, filter: any, key: Key, extra: any = {}) =>
+  const fill = (id: string, sourceLayer: string, filter: any, key: Key, extra: any = {}) => {
     add({ id, type: 'fill', ...S, 'source-layer': sourceLayer, filter, ...extra }, { 'fill-color': key });
+    if (id in OVER_PHOTO) layers[layers.length - 1].paint['fill-opacity'] = look === 'realistic' ? OVER_PHOTO[id] : 1;
+  };
 
   add({ id: 'background', type: 'background' }, { 'background-color': 'ground' });
+  layers.push({ id: 'ground-photo', type: 'raster', source: 'ground', layout: { visibility: look === 'realistic' ? 'visible' : 'none' },
+    paint: { 'raster-fade-duration': 200, 'raster-resampling': 'linear', ...groundPaint(sky) } });
   fill('landuse-residential', 'landuse', F.cls('residential', 'suburb', 'quarter', 'neighbourhood'), 'residential');
   fill('landuse-industrial', 'landuse', F.cls('industrial', 'commercial', 'retail', 'railway', 'garages'), 'industrial');
   fill('landcover-grass', 'landcover', F.cls('grass', 'farmland'), 'grass');
@@ -123,8 +144,8 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   fill('landuse-cemetery', 'landuse', F.cls('cemetery'), 'cemetery');
   fill('landuse-pitch', 'landuse', F.cls('pitch', 'playground', 'stadium'), 'pitch');
   fill('landuse-track', 'landuse', F.cls('track'), 'sand', { paint: { 'fill-opacity': 0.8 } });
-  add({ id: 'waterway', type: 'line', ...S, 'source-layer': 'waterway', filter: ['!=', ['get', 'brunnel'], 'tunnel'],
-    paint: { 'line-width': metersByClass({ river: 18, canal: 10 }, 4) } }, { 'line-color': 'waterLine' });
+  add({ id: 'waterway', type: 'line', ...S, 'source-layer': 'waterway', // річки мають власний полігон води: осьова лінія поверх Дніпра зайва
+    filter: ['all', ['!=', ['get', 'brunnel'], 'tunnel'], ['!=', ['get', 'class'], 'river']], paint: { 'line-width': metersByClass({ canal: 10 }, 4) } }, { 'line-color': 'waterLine' });
   fill('water', 'water', ['!=', ['get', 'brunnel'], 'tunnel'], 'water');
   add({ id: 'aeroway-runway', type: 'line', ...S, 'source-layer': 'aeroway', filter: ['all', F.line, F.cls('runway', 'taxiway')],
     paint: { 'line-width': metersByClass({ runway: 45 }, 18) } }, { 'line-color': 'runway' });
@@ -136,7 +157,9 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
     for (const r of ROADS) {
       const filter = ['all', F.line, base, F.cls(...r.classes)];
       const width = metersByWay(r.w1, r.w, r.minPx);
-      const casingW = metersByWay(r.w1 + 4, r.w + 5, r.minPx + 0.6);
+      // тротуари — уздовж вулиць; у дворових проїздів лише вузький бордюр
+      const walk = r.id === 'service' ? 0.8 : r.id === 'minor' ? 3.4 : 5;
+      const casingW = metersByWay(r.w1 + walk * 0.8, r.w + walk, r.minPx + (r.id === 'service' ? 0.2 : 0.6));
       add({ id: `${prefix}${r.id}-casing`, type: 'line', ...S, 'source-layer': 'transportation', filter, minzoom: Math.max(r.z, 12),
         layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': casingW } }, { 'line-color': casingKey });
       add({ id: `${prefix}${r.id}`, type: 'line', ...S, 'source-layer': 'transportation', filter, minzoom: r.z,
@@ -146,7 +169,7 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   // пішохідні доріжки й велодоріжки
   add({ id: 'path', type: 'line', ...S, 'source-layer': 'transportation', minzoom: 14.5,
     filter: ['all', F.line, F.notBrunnel, F.cls('path', 'pedestrian')], layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-width': meters(2.5, 0.6) } }, { 'line-color': 'path' });
+    paint: { 'line-width': meters(1.9, 0.5), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.35, 16.5, 0.9] } }, { 'line-color': 'path' });
   roadLayers('road-', F.notBrunnel, 'sidewalk');
   // Вуличне освітлення вночі: теплий розмитий ореол уздовж вулиць (прозорість — за темрявою, applyLook)
   layers.push({ id: 'streetlight-glow', type: 'line', ...S, 'source-layer': 'transportation', minzoom: 12,
@@ -222,6 +245,9 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
     name: 'Київ — реалістичний',
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
+      ground: { type: 'raster', tiles: [new URL(`${import.meta.env.BASE_URL}tiles/ground/{z}/{x}/{y}.webp`, location.href).href.replace(/%7B/g, '{').replace(/%7D/g, '}')],
+        tileSize: 256, minzoom: 10, maxzoom: 13, bounds: [30.2394, 50.213, 30.8257, 50.5908],
+        attribution: 'Знімки: Copernicus Sentinel-2, 2026' },
       openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet',
         attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> Дані © <a href="https://www.openstreetmap.org/copyright" target="_blank">учасники OpenStreetMap</a>' },
     },
@@ -231,7 +257,7 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   return { style, bindings };
 }
 
-const glowOpacity = (look: Look, sky: number) => (look === 'analytic' ? 0 : Math.round((1 - sky) * 0.3 * 100) / 100);
+const glowOpacity = (look: Look, sky: number) => (look === 'analytic' ? 0 : Math.round((1 - sky) * 0.34 * 100) / 100);
 
 function skySpec(P: Palette, look: Look): any {
   return {
@@ -243,13 +269,24 @@ function skySpec(P: Palette, look: Look): any {
 
 let current: { look: Look; sky: number } | null = null;
 
+/** Колір і сила серпанку для 3D-будівель на обрії — той самий, що в туману підкладки. */
+export function hazeFor(look: Look, sky: number): [number, number, number, number] {
+  const n = parseInt(palette(look, sky).fog.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, look === 'analytic' ? 0.35 : 0.62];
+}
+
 /** Перефарбувати підкладку й небо: день ↔ ніч (за висотою сонця) або аналітичний вигляд. */
 export function applyLook(map: maplibregl.Map, bindings: Binding[], look: Look, sky: number) {
-  const s = look === 'analytic' ? 0 : Math.round(sky * 20) / 20;
+  const s = look === 'analytic' ? 1 : Math.round(sky * 20) / 20;
   if (current && current.look === look && current.sky === s) return;
   current = { look, sky: s };
   const P = palette(look, s);
   for (const [layer, prop, key] of bindings) if (map.getLayer(layer)) map.setPaintProperty(layer, prop as any, P[key]);
   map.setSky(skySpec(P, look));
+  if (map.getLayer('ground-photo')) {
+    map.setLayoutProperty('ground-photo', 'visibility', look === 'realistic' ? 'visible' : 'none');
+    for (const [prop, v] of Object.entries(groundPaint(s))) map.setPaintProperty('ground-photo', prop as any, v);
+    for (const [id, o] of Object.entries(OVER_PHOTO)) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', look === 'realistic' ? o : 1);
+  }
   if (map.getLayer('streetlight-glow')) map.setPaintProperty('streetlight-glow', 'line-opacity', glowOpacity(look, s));
 }

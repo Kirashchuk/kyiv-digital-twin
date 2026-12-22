@@ -8,16 +8,19 @@ export const terrainExaggeration = () => (state.realistic ? 1 : 1.6);
 
 export const state = {
   catalog: null as Catalog | null,
-  enabled: new Set<string>(['districts', 'buildings', 'shelters', 'metro_lines', 'metro_stations', 'proposals']),
+  enabled: new Set<string>(['buildings', 'proposals']),
   results: new Map<string, LayerResult>(),
-  sunMinutes: 12 * 60,
-  shadows: false,                          // тіні від будівель (вибір об'єктів працює і з ними)
+  sunMinutes: 10 * 60 + 30,
+  shadows: localStorage.getItem('kdt.shadows') !== 'off', // тіні від будівель (вимикаються самі на повільних відеокартах, deck.ts)
   terrain: false,
   floodLevel: null as number | null,        // абсолютна позначка води, м
-  coverage: null as any,                    // результат аналізу покриття укриттями (видима область, API)
-  coverageRadius: null as number | null,    // сценарій на все місто: будівлі далі за радіус, м (дані з тайлів)
+  /** Аналіз на карті: колір кожної будівлі за objectid (доступність, тип забудови, планувальник). null — звичайний вигляд. */
+  paint: null as null | { key: string; color: (objectid: number) => [number, number, number] | null;
+    rows?: [string, string][]; points?: { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number } },
   buildingsMeta: null as any,               // паспорт знімка будівель: дата, висоти, гістограми покриття
-  buildingColor: 'floors' as 'floors' | 'coverage',
+  /** Лінії й точки аналізу поверх карти: від будинку до найближчих послуг, місця з планувальника. */
+  overlay: null as null | { key: string; lines: { a: number[]; b: number[]; color: number[] }[]; 
+    points: { p: number[]; color: number[]; r: number; label: string; big?: boolean }[]; rings?: { p: number[]; r: number; color: number[] }[] },
   realistic: true,                          // реалістичний вигляд: кольори фасадів і дахів, вікна, дерева, денна підкладка
   routeMode: 'all' as string,               // шар маршрутів: усі види або один (tram, trolleybus, bus, minibus, rail)
   routeSel: null as string | null,          // виділений маршрут: «вид:номер», напр. «trolleybus:16»

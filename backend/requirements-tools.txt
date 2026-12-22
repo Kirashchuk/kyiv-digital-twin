@@ -5,3 +5,5 @@ mapbox-vector-tile==2.3.0
 pmtiles==3.8.2
 pillow==12.2.0
 pyarrow==26.0.1
+rasterio==1.5.2
+pyproj==3.8.0

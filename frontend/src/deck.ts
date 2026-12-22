@@ -1,7 +1,7 @@
 // Аналітичні шари deck.gl поверх MapLibre: семантичні 3D-будівлі, тіні від сонця, точки, лінії, сітки.
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { AmbientLight, DirectionalLight, LightingEffect, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
+import { AmbientLight, DirectionalLight, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer, _Tileset2D as Tileset2D } from '@deck.gl/geo-layers';
 import { load, parse } from '@loaders.gl/core';
 import { PMTiles } from 'pmtiles';
@@ -13,14 +13,19 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
-import { state, terrainExaggeration } from './state';
+import { emit, state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
-import { groundFor, heightFor, loadAppearance, lookFor } from './appearance';
+import { ShadowLightingEffect } from './shadows';
+import { groundFor, heightFor, loadAppearance, lookFor, pigment } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
+import { DOTS_BELOW, dotLayer, dotsReady, dotTooltip, prepareDots } from './dots';
+import { declutter, labelLayer, refreshLabels } from './labels';
+import { currentLook, KYIV_CENTER } from './map';
+import { hazeFor } from './basemap';
 import { daylight, sunTimestamp } from './sun';
 
 export { sunTimestamp };
-import { treeLayers } from './trees';
+import { refreshTrees, treeLayers, type Footprints } from './trees';
 
 export { initTrees } from './trees';
 
@@ -34,9 +39,9 @@ const hex = (h: string, a = 255): RGBA => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
 };
 const METRO: Record<string, RGBA> = {
-  'Святошинсько-Броварська': hex('#e11d48'),
-  'Оболонсько-Теремківська': hex('#2563eb'),
-  'Сирецько-Печерська': hex('#16a34a'),
+  'Святошинсько-Броварська': hex('#c2314f'),
+  'Оболонсько-Теремківська': hex('#2f64b5'),
+  'Сирецько-Печерська': hex('#2f8a4c'),
 };
 const LEASE: Record<string, RGBA> = {
   'Вільно': hex('#22c55e'), 'Виставлена на аукціон': hex('#f59e0b'), 'Укладений договір': hex('#64748b'),
@@ -51,7 +56,7 @@ function aqiColor(v: number): RGBA {
 const KYIV_EXTENT = [30.2394, 50.213, 30.8257, 50.5908];
 const congestion = (c: number): RGBA => (c > 0.7 ? hex('#ef4444') : c > 0.4 ? hex('#f59e0b') : hex('#22c55e'));
 
-const FLOOR_PALETTE: RGBA[] = [[100, 116, 139, 220], [148, 163, 184, 225], [56, 189, 248, 230], [251, 191, 36, 235]];
+const FLOOR_PALETTE: RGBA[] = [[222, 217, 206, 255], [205, 190, 160, 255], [178, 146, 104, 255], [139, 96, 62, 255]];
 const floorClass = (f: number) => (f >= 20 ? 3 : f >= 12 ? 2 : f >= 6 ? 1 : 0);
 
 /**
@@ -62,6 +67,14 @@ const floorClass = (f: number) => (f >= 20 ? 3 : f >= 12 ? 2 : f >= 6 ? 1 : 0);
  * Дах — окремі трикутники в тому самому шарі: вершини з висотою над карнизом (z) і власною нормаллю
  * (getRoofNormal), «висота» вершини = карниз будівлі, стіни для них не будуються (instanceVertexValid = 0).
  */
+/** Колір частини будівлі з OSM (0xRRGGBB + 1) → фарба (pigment); кольорів небагато, тож результат запам'ятовується. */
+const partColors = new Map<number, RGB3>();
+function partColor(code: number): RGB3 {
+  let c = partColors.get(code);
+  if (!c) { const v = code - 1; partColors.set(code, c = pigment([v >> 16, (v >> 8) & 255, v & 255])); }
+  return c;
+}
+
 function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   const pg = bin?.polygons;
   if (!pg || pg.polygonIndices.value.length < 2) return null;
@@ -100,9 +113,9 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     if (gr) { ground[i] = gr[0]; lift[i] = gr[1]; }
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
-    if (wc && wc[i] > 0) { const c = wc[i] - 1; wall[k] = c >> 16; wall[k + 1] = (c >> 8) & 255; wall[k + 2] = c & 255; }
-    if (rc && rc[i] > 0) { const c = rc[i] - 1; roof[k] = c >> 16; roof[k + 1] = (c >> 8) & 255; roof[k + 2] = c & 255; }
-    style[k] = look.win; style[k + 1] = look.seed;
+    if (wc && wc[i] > 0) { const c = partColor(wc[i]); wall[k] = c[0]; wall[k + 1] = c[1]; wall[k + 2] = c[2]; }
+    if (rc && rc[i] > 0) { const c = partColor(rc[i]); roof[k] = c[0]; roof[k + 1] = c[1]; roof[k + 2] = c[2]; }
+    style[k] = look.win; style[k + 1] = look.seed; style[k + 2] = look.variant;
     pos[i * 3] = xy[i * size]; pos[i * 3 + 1] = xy[i * size + 1];
     src[i] = i;
     if (mh) low[i] = mh[i];
@@ -176,7 +189,8 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     } as Record<string, any>,
   };
   const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
-  return { analytic: withColor(color), realistic: withColor(wall), ground, lift, low, pos, src, byteLength: n * 64 };
+  const floorsColor = { size: 4, value: color, normalized: true };
+  return { analytic: { ...base, attributes: { ...base.attributes, getFillColor: floorsColor, getRoofColor: floorsColor } }, realistic: withColor(wall), ground, lift, low, pos, src, byteLength: n * 64 };
 }
 
 /**
@@ -212,26 +226,29 @@ function onTerrain(tile: any, data: any, exaggeration: number) {
   return { ...data, attributes: { ...data.attributes, ...t } };
 }
 
-const COVERED: RGBA = [34, 197, 94, 215];
-const UNCOVERED: RGBA = [239, 68, 68, 240];
-const SMALL: RGBA = [71, 85, 105, 150];
+/** Будівлі без значення в аналізі (гаражі, склади, офіси): нейтральний фон, щоб читалися пофарбовані житлові. */
+const UNPAINTED: RGB3 = [226, 222, 213];
 
 /**
- * Сценарій «покриття укриттями» для всього міста: колір за відстанню до найближчого укриття (`sd`, м,
- * пораховано під час збирання тайлів). Масив кольорів рахується раз на тайл і радіус.
+ * Аналіз на карті (state.paint): колір кожної будівлі за objectid — стіни й дах одного кольору. Масив рахується
+ * раз на тайл і ключ аналізу; геометрія й решта масивів — спільні зі звичайним виглядом.
  */
-function coverageData(tile: any, radius: number) {
-  if (tile._cov?.radius === radius) return tile._cov.data;
-  const sd = tile.binary.polygons.numericProps.sd?.value;
+function paintedData(tile: any, paint: NonNullable<typeof state.paint>) {
+  if (tile._paint?.key === paint.key) return tile._paint.data;
+  const oids = tile.binary.polygons.numericProps.objectid?.value;
   const src: Uint32Array = tile.solid.src;
   const n = src.length;
   const color = new Uint8Array(n * 4);
+  let last = -1, c: RGB3 = UNPAINTED;
   for (let i = 0; i < n; i++) {
-    const c = sd == null ? SMALL : sd[src[i]] > radius ? UNCOVERED : COVERED;
-    color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = c[3];
+    const oid = oids ? oids[src[i]] : 0;
+    if (oid !== last) { c = paint.color(oid) ?? UNPAINTED; last = oid; }
+    color[i * 4] = c[0]; color[i * 4 + 1] = c[1]; color[i * 4 + 2] = c[2]; color[i * 4 + 3] = 255;
   }
-  const data = { ...tile.solid.analytic, attributes: { ...tile.solid.analytic.attributes, getFillColor: { size: 4, value: color, normalized: true } } };
-  tile._cov = { radius, data };
+  const value = { size: 4, value: color, normalized: true };
+  const base = tile.solid.realistic;
+  const data = { ...base, attributes: { ...base.attributes, getFillColor: value, getRoofColor: value } };
+  tile._paint = { key: paint.key, data };
   return data;
 }
 
@@ -276,35 +293,25 @@ function initialAntialias() {
   return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 2;
 }
 
-/**
- * Освітлення, з яким вибір об'єктів працює і з тінями. У deck.gl 9.4 тіні додають до кожного шару модуль `shadow`
- * з текстурами карт тіней, але прохід вибору (picking) бере shader-параметри лише з ефектів із `useInPicking`.
- * LightingEffect його не має, тож у проході вибору текстури модуля лишалися порожніми, і luma.gl мовчки пропускав
- * малювання кожного шару: клік і підказка не знаходили нічого. Тут ефект бере участь у виборі (шари отримують
- * ті самі текстури, колір однаково замінюється кольором вибору), але карти тіней у проході вибору не
- * перемальовуються — інакше кожне наведення миші малювало б місто ще раз з боку сонця.
- */
-class ShadowLightingEffect extends LightingEffect {
-  useInPicking = true;
-  preRender(opts: any) {
-    if (opts?.isPicking) return;
-    return super.preRender(opts);
-  }
-}
-
 export class DeckController {
   overlay: MapboxOverlay;
   antialias = initialAntialias();
   private tick = 0;
-  private effects: LightingEffect[] = [];
+  private effects: ShadowLightingEffect[] = [];
 
   constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
     this.overlay = this.createOverlay();
-    if (this.antialias && aaForced == null) this.watchFrameRate();
+    if (aaForced == null) this.watchFrameRate();
+    map.on('zoom', () => { if (state.paint && this.wasDots !== map.getZoom() < DOTS_BELOW) this.render(); });
+    map.on('idle', () => {
+      const moved = !!state.overlay && declutter(map, state.overlay.points).map((l) => l.label).join() !== this.labelKey;
+      if (refreshLabels(map) || moved) this.render();
+    });
     // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
-      const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 });
+      const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 }).filter((h) => h.layer?.id !== 'servicepoints');
+      if (hits[0]?.layer?.id === 'dots') { map.flyTo({ center: e.lngLat, zoom: 14.3, pitch: 45, duration: 1200 }); return; }
       // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
       const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
       let info = specific[0] ?? hits[0];
@@ -315,6 +322,8 @@ export class DeckController {
 
   private createOverlay() {
     const overlay = new MapboxOverlay({
+      // Тінь відкидають лише будівлі й дерева: пласкі шари в карті тіней зайві, а площина «землі» її затирала
+      layerFilter: ({ layer, renderPass }: any) => renderPass !== 'shadow' || /^(buildings|trees)/.test(layer.id),
       interleaved: false, layers: [], getTooltip: (info: PickingInfo) => this.tooltip(info),
       // Без preserveDrawingBuffer браузер не копіює буфер кадру після кожного кадру (deck.gl вмикає його за
       // замовчуванням; знімки екрана працюють і без нього).
@@ -326,8 +335,8 @@ export class DeckController {
 
   /**
    * Частота кадрів під час руху карти (обертання, панорамування, переліт), що почався з уже завантаженими
-   * тайлами будівель: два відрізки руху по ≥ 1,5 с поспіль нижче 40 FPS — вимикаємо згладжування
-   * і запам'ятовуємо це для браузера.
+   * тайлами будівель: два відрізки руху по ≥ 1,5 с поспіль нижче порога — вимикаємо спершу згладжування (< 40 FPS),
+   * далі тіні (< 28 FPS) і запам'ятовуємо це для браузера. Кнопка «Тіні» вмикає їх знову.
    */
   private watchFrameRate() {
     const map = this.map;
@@ -338,17 +347,33 @@ export class DeckController {
     const onEnd = () => {
       map.off('render', onRender);
       const dt = (performance.now() - t0) / 1000;
-      if (dt < 1.5 || !settled || document.hidden) return;
+      if (dt < 1.5 || !settled || document.hidden || navigator.webdriver) return;
       const fps = frames / dt;
-      slow = fps < 40 ? slow + 1 : 0;
+      slow = fps < (this.antialias ? 40 : 28) ? slow + 1 : 0;
       if (slow < 2) return;
-      map.off('movestart', onStart); map.off('moveend', onEnd);
-      localStorage.setItem(AA_KEY, 'off');
-      console.info(`Згладжування вимкнено: ${Math.round(fps)} FPS під час руху карти`);
-      this.setAntialias(false);
+      slow = 0;
+      if (this.antialias) {
+        localStorage.setItem(AA_KEY, 'off');
+        console.info(`Згладжування вимкнено: ${Math.round(fps)} FPS під час руху карти`);
+        this.setAntialias(false);
+      } else if (state.shadows) {
+        localStorage.setItem('kdt.shadows', 'off');
+        console.info(`Тіні вимкнено: ${Math.round(fps)} FPS під час руху карти`);
+        state.shadows = false;
+        emit();
+      }
     };
     map.on('movestart', onStart);
     map.on('moveend', onEnd);
+  }
+
+  /** Контури будівель показаних тайлів — щоб дерева не росли крізь будинки (trees.ts). */
+  footprints(): Footprints[] {
+    const layer: any = (this.overlay as any)._deck?.layerManager?.getLayers().find((l: any) => l.id === 'buildings');
+    return (layer?.state?.tileset?.selectedTiles ?? []).filter((t: any) => t.content?.solid).map((t: any) => {
+      const pg = t.content.binary.polygons;
+      return { pos: t.content.solid.pos, rings: pg.primitivePolygonIndices.value, count: pg.positions.value.length / pg.positions.size };
+    });
   }
 
   /** Новий контекст WebGL з іншим згладжуванням (тайли беруться з кешу Service Worker і PMTiles, без мережі). */
@@ -361,13 +386,15 @@ export class DeckController {
   }
 
   private tooltip(info: PickingInfo) {
+    if (info.layer?.id === 'dots' && info.object) return { text: dotTooltip(info.object as any) };
+    if (info.layer?.id === 'servicepoints' && info.index >= 0) { const n = state.paint?.points?.name(info.index); return n ? { text: n } : null; }
     const p: any = (info.object as any)?.properties ?? info.object;
-    if (!p) return null;
     const id = info.layer?.id.split('-')[0];
+    if (!p || id === 'overlay' || id === 'labels' || id === 'ground') return null;
     if (id === 'routes') { const t = routeTooltip(info.layer!.id, info.object); return t ? { text: t } : null; }
     if (id === 'vehicles') return { text: `${vehicleTooltip(p)}${p._synthetic ? '\n(синтетичні дані)' : ''}` };
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
-    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${(p.shelter_distance_m ?? p.sd) != null ? ` · до укриття ${Math.round(p.shelter_distance_m ?? p.sd)} м` : ''}`
+    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
       : id === 'traffic' ? `завантаженість ${Math.round((p.congestion ?? 0) * 100)}%`
       : id === 'proposals' ? `${p.status} · голосів ${p.votes}` : '';
@@ -375,31 +402,33 @@ export class DeckController {
   }
 
   private lighting() {
-    // Сила сонця — за справжньою висотою сонця над Києвом у вибраний час (sun.ts); у сутінках і вночі
-    // лишається розсіяне світло міста.
+    // Сила сонця — за справжньою висотою сонця над Києвом у вибраний час і день (sun.ts); у сутінках і вночі
+    // лишається розсіяне світло міста. Аналітичний вигляд освітлено однаково завжди: колір будинку означає дані.
+    if (currentLook() === 'analytic') {
+      const lights: Record<string, any> = {
+        ambient: new AmbientLight({ color: [255, 255, 255], intensity: 0.86 }),
+        key: new DirectionalLight({ color: [255, 252, 244], intensity: 0.5, direction: [-1.2, 1.6, -2.6] }),
+      };
+      return new ShadowLightingEffect(lights);
+    }
     const dl = daylight(sunTimestamp(state.sunMinutes));
     const day = dl.sun;
-    const R = state.realistic;
-    // Низьке сонце (зимовий день, ранок, вечір) — тепле; удень — майже біле
-    const warm = Math.min(1, Math.max(0, (dl.elevation - 2) / 23));
-    const sunColor: RGB3 = R ? mix3([255, 178, 120], [255, 240, 218], warm) : [255, 236, 200];
-    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: sunColor, intensity: (R ? 0.8 : 1.15) * day, _shadow: state.shadows && day > 0.1 });
-    // Реалістичний вигляд: розсіяне світло неба йде за освітленістю неба (dl.sky), а не за силою прямого сонця.
-    // Інакше взимку вже о 15:00 (сонце на 3–4° над обрієм) стіни в тіні ставали темно-сірими, хоча небо ще світле
-    // і підкладка денна; нейтральний колір неба лишає справжні кольори фасадів, синюватий — лише вночі.
-    const ambient = R
-      ? new AmbientLight({ color: mix3([150, 168, 210], [228, 227, 226], dl.sky), intensity: 0.2 + 0.7 * dl.sky })
-      : new AmbientLight({ color: day > 0.5 ? [205, 214, 232] : [170, 190, 230], intensity: 0.45 + 0.25 * (1 - day) });
+    // Низьке сонце (зимовий день, ранок, вечір) — тепле; удень — майже біле. Небо підсвічує тіні холоднішим світлом.
+    const warm = Math.min(1, Math.max(0, (dl.elevation - 2) / 26));
+    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: mix3([255, 170, 108], [255, 244, 226], warm),
+      intensity: (1.12 + 0.2 * (1 - warm)) * day, _shadow: state.shadows && day > 0.1 });
+    // SunLight рахує напрямок лише під час малювання шарів, тобто вже після карти тіней: перший кадр після кожної зміни
+    // мав тіні від сонця «в зеніті». Рахуємо одразу.
+    (sun as any).getProjectedLight({ layer: { context: { viewport: { latitude: KYIV_CENTER[1], longitude: KYIV_CENTER[0] } } } });
+    const ambient = new AmbientLight({ color: mix3([150, 160, 190], mix3([214, 214, 224], [224, 230, 238], warm), dl.sky), intensity: 0.2 + 0.72 * dl.sky });
     // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
     // У шейдер передаються лише ті джерела, що світять: кожне зайве — це обчислення на кожен піксель стін.
-    const dark = R ? 1 - dl.sky : 1 - day;
-    const night = new DirectionalLight({ color: [150, 170, 220], intensity: (R ? 0.55 : 1.2) * dark, direction: [-1, -2, -3] });
+    const dark = 1 - dl.sky;
+    const night = new DirectionalLight({ color: [186, 178, 170], intensity: 0.5 * dark, direction: [-1, -2, -3] });
     const lights: Record<string, any> = { ambient };
     if (day > 0.1 || state.shadows) lights.sun = sun;
     if (dark > 0.01) lights.night = night;
-    const effect = new ShadowLightingEffect(lights);
-    (effect as any).shadowColor = [0.01, 0.02, 0.09, 0.6]; // компоненти в діапазоні 0..1
-    return effect;
+    return new ShadowLightingEffect(lights);
   }
 
   render() {
@@ -407,7 +436,8 @@ export class DeckController {
     if (!cat) return;
     const layers: Layer[] = [];
     // «земля» для відкидання тіней — лише коли тіні ввімкнено: інакше це зайвий прохід на весь екран у кожному кадрі
-    if (state.shadows) {
+    const realistic = currentLook() === 'realistic';
+    if (state.shadows && realistic) {
       layers.push(new SolidPolygonLayer({
         id: 'ground', data: [[[30.15, 50.15], [30.95, 50.15], [30.95, 50.65], [30.15, 50.65]]],
         getPolygon: (d: any) => d, getFillColor: [0, 0, 0, 0], shadowEnabled: true, pickable: false,
@@ -417,21 +447,68 @@ export class DeckController {
     // Площинні й лінійні шари — під точковими: інакше лінії маршрутів на тій самій висоті перекривають
     // зупинки, укриття тощо і при наведенні, і при кліку.
     const below = (m: LayerMeta) => ['polygon', 'extrusion', 'line', 'routes'].includes(m.style?.kind);
+    const dots = this.dotsShown();
+    if (dots) layers.push(dotLayer());
     for (const meta of [...cat.layers.filter(below), ...cat.layers.filter((m) => !below(m))]) {
-      if (!state.enabled.has(meta.id)) continue;
+      if (!state.enabled.has(meta.id) || (dots && meta.id === 'buildings')) continue;
       const l = this.layerFor(meta);
       if (l) layers.push(...(Array.isArray(l) ? l : [l]));
     }
-    if (state.realistic && state.enabled.has('buildings')) layers.push(...treeLayers());
-    if (state.coverage) {
-      layers.push(new GeoJsonLayer({
-        id: 'coverage', data: state.coverage.data, extruded: true, pickable: true,
-        getElevation: (f: any) => (parseFloat(f.properties.floors) || 1) * 3,
-        getFillColor: (f: any) => (f.properties.covered ? [34, 197, 94, 210] : [239, 68, 68, 235]),
-      }));
+    if (realistic && state.enabled.has('buildings')) layers.push(...treeLayers());
+    if (state.paint?.points && !dots) {
+      const pt = state.paint.points;
+      layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: 4.5,
+        getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index]], getFillColor: [28, 35, 33, 255], stroked: true, getLineColor: [255, 255, 255, 255],
+        lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key] } }));
+    }
+    layers.push(...this.overlayLayers());
+    // підписи місцевостей: під ними мають лишатися читабельні будинки, тож на великому наближенні їх немає
+    if (state.enabled.has('buildings') && this.map.getZoom() < 16.2) {
+      layers.push(labelLayer(realistic && daylight(sunTimestamp(state.sunMinutes)).sky < 0.45));
     }
     this.effects = [this.lighting()];
-    this.overlay.setProps({ layers, effects: this.effects });
+    this.overlay.setProps({ layers, effects: this.effects as any[] });
+  }
+
+  private wasDots = false;
+  private labelKey = '';
+  /** Аналіз на масштабі міста — кружками кварталів (dots.ts); дані для них довантажуються, коли знадобляться. */
+  private dotsShown() {
+    const on = !!state.paint && this.map.getZoom() < DOTS_BELOW;
+    document.body.classList.toggle('far', on);
+    this.wasDots = on;
+    if (on && !dotsReady()) { void prepareDots().then(() => this.render()); return false; }
+    return on;
+  }
+
+  /** Лінії, точки й кола аналізу (паспорт будинку, планувальник) — завжди поверх будинків. */
+  private overlayLayers(): Layer[] {
+    const o = state.overlay;
+    if (!o) return [];
+    const top = { depthCompare: 'always', depthWriteEnabled: false } as any;
+    const updateTriggers = { getPosition: [o.key], getFillColor: [o.key], getRadius: [o.key], getColor: [o.key] };
+    const labels = declutter(this.map, o.points);
+    this.labelKey = labels.map((l) => l.label).join();
+    const out: Layer[] = [];
+    if (o.rings?.length) {
+      out.push(new ScatterplotLayer({ id: 'overlay-rings', data: o.rings, radiusUnits: 'meters', getPosition: (d: any) => d.p, getRadius: (d: any) => d.r,
+        filled: true, getFillColor: (d: any) => [...d.color, 26] as RGBA, stroked: true, getLineColor: (d: any) => [...d.color, 220] as RGBA, lineWidthUnits: 'pixels', getLineWidth: 2,
+        parameters: top, updateTriggers }));
+    }
+    if (o.lines.length) {
+      const line = { data: o.lines, getPath: (d: any) => [d.a, d.b], widthUnits: 'pixels' as const, capRounded: true, parameters: top, updateTriggers: { getPath: [o.key], getColor: [o.key] } };
+      out.push(new PathLayer({ ...line, id: 'overlay-halo', getColor: [255, 255, 255, 220], getWidth: 6 }),
+        new PathLayer({ ...line, id: 'overlay-lines', getColor: (d: any) => d.color, getWidth: 3 }));
+    }
+    out.push(new ScatterplotLayer({ id: 'overlay-points', data: o.points, billboard: true, radiusUnits: 'pixels', getPosition: (d: any) => d.p, getRadius: (d: any) => d.r,
+      getFillColor: (d: any) => d.color, stroked: true, getLineColor: [255, 255, 255, 255], lineWidthUnits: 'pixels', getLineWidth: (d: any) => (d.r > 4 ? 2 : 1), parameters: top, updateTriggers }));
+    if (labels.length) {
+      out.push(new TextLayer({ id: 'overlay-labels', data: labels, getPosition: (d: any) => d.p, getText: (d: any) => d.label, getSize: 13,
+        getColor: (d: any) => (d.big ? [255, 255, 255, 255] : [28, 35, 33, 255]), getPixelOffset: (d: any) => (d.big ? [0, 1] : [0, -16]), background: true,
+        getBackgroundColor: (d: any) => (d.big ? [0, 0, 0, 0] : [251, 250, 247, 235]), backgroundPadding: [6, 3], fontFamily: '"Golos Text", "Segoe UI", system-ui, sans-serif', fontWeight: 600, characterSet: 'auto',
+        parameters: top, updateTriggers: { ...updateTriggers, getText: [o.key, this.labelKey], getBackgroundColor: [o.key], getPixelOffset: [o.key] } }));
+    }
+    return out;
   }
 
   private layerFor(meta: LayerMeta): Layer | Layer[] | null {
@@ -445,20 +522,23 @@ export class DeckController {
 
     switch (s.kind) {
       case 'polygon':
-        return new GeoJsonLayer({ ...common, filled: true, stroked: true, getFillColor: hex(s.color, Math.round((s.opacity ?? 0.2) * 255)),
-          getLineColor: hex(s.color, 200), lineWidthMinPixels: 1.2 });
+        // межі районів — лінією; заливка майже прозора, лише щоб район можна було вибрати кліком
+        return new GeoJsonLayer(meta.id === 'districts'
+          ? { ...common, filled: true, stroked: true, getFillColor: [0, 0, 0, 2], getLineColor: [70, 80, 76, 230], lineWidthMinPixels: 2, parameters: { depthWriteEnabled: false } as any }
+          : { ...common, filled: true, stroked: true, getFillColor: hex(s.color, Math.round((s.opacity ?? 0.2) * 255)), getLineColor: hex(s.color, 200), lineWidthMinPixels: 1.2 });
       case 'line':
         return new GeoJsonLayer({ ...common, getLineColor: (f: any) => meta.id === 'traffic'
-          ? congestion(f.properties.congestion) : METRO[f.properties.num_route ?? f.properties.line] ?? hex('#e2e8f0'),
+          ? congestion(f.properties.congestion) : METRO[f.properties.num_route ?? f.properties.line] ?? hex('#66706b'),
         lineWidthMinPixels: s.width ?? 2, lineCapRounded: true, lineJointRounded: true });
       case 'point':
         // Одразу ScatterplotLayer з об'єктами (а не GeoJsonLayer з вкладеним шаром точок): на кадр — один шар
         // замість двох, а вибір так само повертає GeoJSON-об'єкт для картки.
-        return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels',
+        return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels', billboard: true,
+          parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, // знаки карти — поверх будинків, а не наполовину в землі
           getPosition: (f: any) => f.geometry.coordinates,
           getRadius: (f: any) => (meta.id === 'proposals' ? 6 + Math.min(10, f.properties.votes ?? 0) : s.radius ?? 4),
           getFillColor: (f: any) => (meta.id === 'property_lease' ? LEASE[f.properties.status_object] ?? hex('#e2e8f0') : hex(s.color ?? '#e2e8f0')),
-          getLineColor: [2, 6, 23, 220], lineWidthUnits: 'pixels', lineWidthMinPixels: 1, stroked: true,
+          getLineColor: [255, 255, 255, 255], lineWidthUnits: 'pixels', getLineWidth: 1.5, stroked: true,
           updateTriggers: { getFillColor: [res.fetched_at], getRadius: [res.fetched_at] } });
       case 'vehicles':
         return vehicleLayer(meta, res);
@@ -467,7 +547,8 @@ export class DeckController {
           new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'meters', getRadius: 3800,
             getPosition: (f: any) => f.geometry.coordinates, getFillColor: (f: any) => aqiColor(f.properties.european_aqi ?? 0) }),
           new TextLayer({ id: `${meta.id}-labels`, data: data.features, getPosition: (f: any) => f.geometry.coordinates,
-            getText: (f: any) => String(f.properties.european_aqi ?? ''), getColor: [255, 255, 255, 230], getSize: 13 }),
+            getText: (f: any) => String(f.properties.european_aqi ?? ''), getColor: [28, 35, 33, 255], getSize: 14, fontWeight: 600,
+            background: true, getBackgroundColor: [251, 250, 247, 220], backgroundPadding: [5, 2], fontFamily: '"Golos Text", system-ui, sans-serif' }),
         ];
       default:
         return null;
@@ -484,13 +565,12 @@ export class DeckController {
 
   private buildingsLayer(meta: LayerMeta) {
     const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
-    const material = { ambient: 0.35, diffuse: 0.6, shininess: 24, specularColor: [60, 64, 70] };
-    // Реалістичний вигляд: стіна в тіні вдень ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1;
-    // при ambient 0.5 тінь «з'їдала» половину кольору, і фасади в сутінках ставали однаково темно-сірими.
-    const materialReal = { ambient: 0.75, diffuse: 0.6, shininess: 12, specularColor: [40, 42, 46] };
-    // Реалістичний вигляд (вікна, кольори фасадів і дахів) — не в сценарії покриття, де колір — це результат аналізу
-    const realism = state.realistic && state.coverageRadius == null ? 1 : 0;
-    const night = Math.round(daylight(sunTimestamp(state.sunMinutes)).night * 20) / 20;
+    // Матові поверхні: стіна в тіні ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1, без відблисків пластику
+    const material = { ambient: 0.75, diffuse: 0.62, shininess: 4, specularColor: [10, 10, 10] };
+    const look = currentLook();
+    const sky = daylight(sunTimestamp(state.sunMinutes));
+    const night = look === 'realistic' ? Math.round(sky.night * 20) / 20 : 0;
+    const haze = hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1);
     const terrainX = state.terrain ? terrainExaggeration() : 0;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
     const mvt = (index: any) => ({
@@ -513,7 +593,7 @@ export class DeckController {
       debounceTime: 100,
       pickable: true,
       autoHighlight: true,
-      highlightColor: [56, 189, 248, 200],
+      highlightColor: [255, 205, 84, 150],
       getTileData: async ({ url: tileUrl, index, signal }: any) => {
         await loadAppearance(); // класи будівель для кольорів і вікон (один файл на все місто, кешується)
         let bin: any = null;
@@ -537,21 +617,23 @@ export class DeckController {
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
-      updateTriggers: { renderSubLayers: [state.coverageRadius, state.realistic, night, terrainX] },
+      updateTriggers: { renderSubLayers: [state.paint?.key, look, night, haze[0], terrainX] },
+      onViewportLoad: refreshTrees,
       renderSubLayers: (props: any) => (props.data?.solid ? new BuildingLayer({
         ...props,
         id: `${props.id}-solid`,
-        data: onTerrain(props.data, state.coverageRadius != null ? coverageData(props.data, state.coverageRadius)
-          : state.realistic ? props.data.solid.realistic : props.data.solid.analytic, terrainX),
+        data: onTerrain(props.data, state.paint ? paintedData(props.data, state.paint)
+          : look === 'realistic' ? props.data.solid.realistic : props.data.solid.analytic, terrainX),
         binary: props.data.binary,
         _normalize: false,
         // Порядок обходу кілець, з яким нормалі стін дивляться назовні: перевірено за сонцем — освітлені південні
         // стіни вдень (з 'CCW' світилися північні, а звернені до сонця були темні)
         _windingOrder: 'CW',
         extruded: true, filled: true, wireframe: false,
-        material: realism ? materialReal : material,
-        realism,
+        material,
+        realism: 1,
         night,
+        haze,
       } as any) : null),
     } as any);
   }

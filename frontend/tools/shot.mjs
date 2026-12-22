@@ -11,7 +11,7 @@ await page.goto(url);
 await page.waitForFunction(() => window.__kdt, null, { timeout: 60_000 });
 if (process.env.SUN) { // хвилини від півночі за Києвом, напр. SUN=780 → 13:00
   await page.evaluate((v) => {
-    const s = document.querySelector('header input[type=range], .topbar input[type=range], input[type=range]');
+    const s = document.getElementById('sun-time');
     s.value = v; s.dispatchEvent(new Event('input', { bubbles: true }));
   }, process.env.SUN);
 }
@@ -25,16 +25,15 @@ const info = await page.evaluate(() => {
     zoom: window.__kdt.map.getZoom().toFixed(2) };
 });
 console.log(JSON.stringify(info));
-if (process.env.CLICK) { // CLICK=x,y — клік по карті й вміст картки об'єкта
+if (process.env.CLICK) { // CLICK=x,y — клік по карті й вміст паспорта будинку
   const [x, y] = process.env.CLICK.split(',').map(Number);
   await page.mouse.click(x, y);
-  await page.waitForSelector('#tab-object h2', { timeout: 30_000 }).catch(() => {});
+  await page.waitForSelector('.passport .svc-row', { timeout: 30_000 }).catch(() => {});
   await page.waitForTimeout(1500);
   console.log(JSON.stringify(await page.evaluate(() => ({
-    title: document.querySelector('#tab-object h2')?.textContent,
-    cls: document.querySelector('#tab-object .cls')?.textContent,
-    attrs: [...document.querySelectorAll('#tab-object table')[0]?.querySelectorAll('tr') ?? []].map((r) => r.textContent.trim()).slice(0, 8),
-    solar: !!document.getElementById('btn-solar'),
+    title: document.querySelector('#bld-title')?.textContent,
+    score: document.querySelector('.score b')?.textContent,
+    rows: [...document.querySelectorAll('.svc-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()).slice(0, 4),
   }))));
 }
 await page.screenshot({ path: out });
