@@ -7,6 +7,7 @@ export interface Service {
   id: string; title: string; group: string; src: string; count: number;
   near: [number, number];                        // радіус, м: для будинків до 5 поверхів і від 6
   norm: string | null;                           // документ, звідки радіус; null — орієнтир платформи
+  note?: string;                                 // що саме пораховано, якщо назви мало
   within: number; beyond_residents: number;
   quantiles_m: number[];                         // 21 квантиль відстані, зважений на мешканців
   districts: Record<string, { within: number; median_m: number }>;
@@ -18,6 +19,7 @@ export interface City {
   districts: Record<string, { population: number; area_km2: number; buildings: number; center: [number, number]; bounds: [number, number, number, number];
     green_median: number; needs_median: number; types: number[] }>;
   floors: [number, number, number, number][];
+  shelters: { total: number; active: number; open: number; pupils_only: number };   // реєстр укриттів ГІС
   alerts: { count: number; hours: number; longest_h: number; until: string; months: Record<string, [number, number]>; weekday_hour_min: number[][] } | null;
 }
 export interface Base { x: Uint16Array; y: Uint16Array; residents: Uint16Array; district: Uint8Array; type: Uint8Array; green: Uint8Array; n: number }

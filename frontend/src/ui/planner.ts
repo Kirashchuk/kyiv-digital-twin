@@ -149,7 +149,7 @@ function render() {
         <button class="x" data-x="${i}" aria-label="Прибрати точку ${i + 1}">×</button></li>`).join('')}</ol>
       <div class="row"><button id="pl-prop" class="primary">Оформити пропозицію</button><button id="pl-copy" class="ghost">Копіювати обґрунтування</button>
         <button id="pl-share" class="ghost">Посилання</button><button id="pl-clear" class="ghost">Очистити</button></div>` : ''}
-    <p class="hint">Підказка показує центр зони, де новий об'єкт охопить найбільше людей поза радіусом, а не готову ділянку. Власність, мережі й місткість потрібно перевіряти окремо.${service.id === 'shelter' ? ' У ГІС Києва можуть бути не всі укриття, зокрема паркінги нових житлових комплексів.' : ''}</p>`;
+    <p class="hint">Підказка показує центр зони, де новий об'єкт охопить найбільше людей поза радіусом, а не готову ділянку. Власність, мережі й місткість потрібно перевіряти окремо.${service.note ? ` ${esc(service.note)}` : ''}${service.id === 'shelter' ? ' У реєстрі міста можуть бути не всі укриття, зокрема паркінги нових житлових комплексів.' : ''}</p>`;
   const $ = (id: string) => document.getElementById(id);
   ($('pl-svc') as HTMLSelectElement).onchange = (e) => void select((e.target as HTMLSelectElement).value);
   ($('pl-dist') as HTMLSelectElement).onchange = (e) => { district = +(e.target as HTMLSelectElement).value; sites = []; recount(); flyDistrict(); };

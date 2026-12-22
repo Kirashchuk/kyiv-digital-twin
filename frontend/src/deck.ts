@@ -1,7 +1,7 @@
 // Аналітичні шари deck.gl поверх MapLibre: семантичні 3D-будівлі, тіні від сонця, точки, лінії, сітки.
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { AmbientLight, DirectionalLight, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer, LineLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer, _Tileset2D as Tileset2D } from '@deck.gl/geo-layers';
 import { load, parse } from '@loaders.gl/core';
 import { PMTiles } from 'pmtiles';
@@ -394,7 +394,7 @@ export class DeckController {
     if (id === 'routes') { const t = routeTooltip(info.layer!.id, info.object); return t ? { text: t } : null; }
     if (id === 'vehicles') return { text: `${vehicleTooltip(p)}${p._synthetic ? '\n(синтетичні дані)' : ''}` };
     const title = p.name ?? p.name_po ?? p.address ?? p.addr ?? p.title ?? p.label ?? p.segment ?? p.queue ?? '';
-    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}${(p.shelter_distance_m ?? p.sd) != null ? ` · до укриття ${Math.round(p.shelter_distance_m ?? p.sd)} м` : ''}`
+    const extra = id === 'buildings' ? `${p.floors ?? '?'} пов.${p.src === 'est' ? ' (оцінка)' : p.src === 'osm' ? ' (за OSM)' : ''}`
       : id === 'air_quality' ? `EAQI ${p.european_aqi ?? '—'} · PM2.5 ${p.pm2_5 ?? '—'}`
       : id === 'traffic' ? `завантаженість ${Math.round((p.congestion ?? 0) * 100)}%`
       : id === 'proposals' ? `${p.status} · голосів ${p.votes}` : '';
@@ -486,7 +486,7 @@ export class DeckController {
     const o = state.overlay;
     if (!o) return [];
     const top = { depthCompare: 'always', depthWriteEnabled: false } as any;
-    const updateTriggers = { getPosition: [o.key], getFillColor: [o.key], getRadius: [o.key], getColor: [o.key], getSourcePosition: [o.key], getTargetPosition: [o.key] };
+    const updateTriggers = { getPosition: [o.key], getFillColor: [o.key], getRadius: [o.key], getColor: [o.key] };
     const labels = declutter(this.map, o.points);
     this.labelKey = labels.map((l) => l.label).join();
     const out: Layer[] = [];
@@ -496,8 +496,9 @@ export class DeckController {
         parameters: top, updateTriggers }));
     }
     if (o.lines.length) {
-      out.push(new LineLayer({ id: 'overlay-halo', data: o.lines, getSourcePosition: (d: any) => d.a, getTargetPosition: (d: any) => d.b, getColor: [255, 255, 255, 210], getWidth: 5, parameters: top, updateTriggers }),
-        new LineLayer({ id: 'overlay-lines', data: o.lines, getSourcePosition: (d: any) => d.a, getTargetPosition: (d: any) => d.b, getColor: (d: any) => d.color, getWidth: 2.5, parameters: top, updateTriggers }));
+      const line = { data: o.lines, getPath: (d: any) => [d.a, d.b], widthUnits: 'pixels' as const, capRounded: true, parameters: top, updateTriggers: { getPath: [o.key], getColor: [o.key] } };
+      out.push(new PathLayer({ ...line, id: 'overlay-halo', getColor: [255, 255, 255, 220], getWidth: 6 }),
+        new PathLayer({ ...line, id: 'overlay-lines', getColor: (d: any) => d.color, getWidth: 3 }));
     }
     out.push(new ScatterplotLayer({ id: 'overlay-points', data: o.points, billboard: true, radiusUnits: 'pixels', getPosition: (d: any) => d.p, getRadius: (d: any) => d.r,
       getFillColor: (d: any) => d.color, stroked: true, getLineColor: [255, 255, 255, 255], lineWidthUnits: 'pixels', getLineWidth: (d: any) => (d.r > 4 ? 2 : 1), parameters: top, updateTriggers }));

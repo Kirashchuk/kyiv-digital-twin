@@ -24,8 +24,12 @@ export function renderHomeIntro() {
   root().innerHTML = `<h1>Що є поруч із вашим будинком</h1>
     <p>Введіть адресу або клацніть будинок на карті. Паспорт покаже 13 щоденних потреб: від укриття й бювету до садка, аптеки та парку. Для кожної є відстань, норма і порівняння з містом.</p>
     <button id="home-paint" class="primary">Показати, де чого бракує</button>
-    <p class="hint">Щонайменше половина киян має в межах норми 12 або всі 13. Відстані пораховано по прямій від центру будинку.</p>`;
+    <p class="hint"><span id="home-all"></span>Відстані пораховано по прямій від центру будинку.</p>`;
   document.getElementById('home-paint')!.onclick = () => void paintNeeds();
+  void loadCity().then((c) => {
+    const el = document.getElementById('home-all'), h = c.needs_met.histogram;
+    if (el) el.textContent = `Усі 13 у межах норми мають лише ${pct(h[h.length - 1] / h.reduce((a, b) => a + b, 0))} киян. `;
+  }).catch(() => {});
 }
 
 /** Паспорт за точкою (результат пошуку адреси). */
@@ -47,7 +51,7 @@ function servicesHtml(s: Service[], rows: Map<string, Row>) {
       <span class="svc-bar"><i style="width:${Math.min(100, (r.d / max) * 100)}%;background:${r.ok ? BAND.best : BAND.worst}"></i><u style="left:${(r.radius / max) * 100}%"></u></span>
       <span class="svc-n">${x.norm ? 'норма' : 'орієнтир'} ${r.radius} м · ${r.closer >= 0.5 ? `далі, ніж у ${pct(r.closer)} киян` : `ближче, ніж у ${pct(1 - r.closer)} киян`}</span>
     </button></li>`;
-  }).join('')}</ul>`).join('');
+  }).join('')}</ul>${s.filter((x) => x.group === g && x.note).map((x) => `<p class="hint">${esc(x.note!)}</p>`).join('')}`).join('');
 }
 
 interface Row { d: number; radius: number; ok: boolean; closer: number; name: string | null; p: [number, number] | null }

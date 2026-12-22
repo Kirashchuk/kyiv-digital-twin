@@ -120,11 +120,14 @@ function safety() {
         <span></span>${Array.from({ length: 24 }, (_, h) => `<em>${h % 6 === 0 ? h : ''}</em>`).join('')}</div>
       <p class="hint">Найбільше тривоги припало на ${DAY[Math.floor(at / 24)]} з ${at % 24}:00 до ${(at % 24) + 1}:00. На час із 22:00 до 6:00 припадає ${pct(night)} усіх годин, тож укриття потрібне передусім біля дому.</p>`;
   }
+  const reg = c.shelters;
   body().innerHTML = `${alerts}
-    <h2>Укриття далі за норму</h2>
+    <h2>Скільки укриттів відкриті вночі</h2>
+    <div class="stat"><b>${fmt(reg.open)}</b><span>із ${fmt(reg.total)} укриттів у реєстрі міста діючі й відкриті для всіх цілодобово. Ще ${fmt(reg.pupils_only)} приймають лише учнів і працівників закладу</span></div>
+    <h2>Хто живе задалеко від цілодобового укриття</h2>
     ${bars(shelterRows.map((n) => ({ label: n, value: lack(sh, n), text: pct(lack(sh, n), 1), tip: `${n}: ${people(lack(sh, n) * c.districts[n].population)} поза радіусом, медіанна відстань ${sh.districts[n].median_m} м` })), BAND.worst)}
     <div class="row"><button id="d-sh" class="primary">Показати на карті</button><button id="d-shp" class="ghost">Де додати укриття</button></div>
-    <p class="hint">Укриттів у ГІС Києва: ${fmt(sh.count)}. Норма ${sh.near[1]} м для будинків від 6 поверхів і ${sh.near[0]} м для нижчих (${esc(sh.norm!)}). Місткість і стан укриттів не враховано.</p>`;
+    <p class="hint">Норма ${sh.near[1]} м для будинків від 6 поверхів і ${sh.near[0]} м для нижчих (${esc(sh.norm!)}). Місткість і стан укриттів не враховано.</p>`;
   document.getElementById('d-sh')!.onclick = () => void paintService('shelter');
   document.getElementById('d-shp')!.onclick = () => window.dispatchEvent(new CustomEvent('kdt:plan', { detail: { service: 'shelter' } }));
 }

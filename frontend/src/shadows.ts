@@ -86,6 +86,13 @@ export class ShadowLightingEffect extends Base {
     this.shadowColor = [0.05, 0.07, 0.12, 0.42]; // тінь — холодне світло неба, а не чорнота
   }
 
+  // Тінь лягає лише на модель міста: значки, лінії й підписи карти в тіні будинку лишаються яскравими
+  getShaderModuleProps(layer: any, other: any) {
+    const props = super.getShaderModuleProps(layer, other);
+    if (props?.shadow && !/^(buildings|trees|ground)/.test(layer.id)) props.shadow = { ...props.shadow, shadowColor: [0, 0, 0, 0] };
+    return props;
+  }
+
   preRender(opts: any) {
     if (opts?.isPicking) return;
     return super.preRender(opts);

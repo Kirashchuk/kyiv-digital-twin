@@ -115,3 +115,16 @@ def test_satellite_files():
     assert "Copernicus Sentinel" in meta["attribution"]               # вимога ліцензії
     assert len(list((tiles / "ground").rglob("*.webp"))) == meta["ground"]["tiles"]
     assert len(list((tiles / "green").rglob("*.png"))) == meta["green"]["tiles"]
+
+
+def test_only_shelters_open_to_everyone():
+    """Укриття, куди пускають лише учнів, і недіючі не рахуються доступними."""
+    from tools.services import USABLE, shelter_registry, snapshot_points
+    ok = USABLE["shelters"]
+    assert ok({"actual": 1, "working_time": "Цілодобово "})
+    assert not ok({"actual": 0, "working_time": "Цілодобово"})
+    assert not ok({"actual": 1, "working_time": "Протягом навчального дня укриття доступне лише для учасників освітнього процесу"})
+    assert not ok({"actual": 1, "working_time": None})
+    reg = shelter_registry()
+    assert reg["open"] == len(snapshot_points("shelters"))
+    assert reg["open"] + reg["pupils_only"] <= reg["active"] <= reg["total"]

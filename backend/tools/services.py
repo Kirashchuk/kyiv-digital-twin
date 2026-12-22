@@ -29,7 +29,8 @@ DBN_OLD = "ДБН Б.2.2-1-01 (рекомендації)"
 MULTI_STOREY = 6      # від цієї поверховості діє «багатоповерховий» радіус
 
 SERVICES: list[dict] = [
-    dict(id="shelter", title="Укриття", near=[500, 300], norm="ДБН В.2.2-5:2023, п. 5.5", src=GIS, group="Безпека"),
+    dict(id="shelter", title="Цілодобове укриття", near=[500, 300], norm="ДБН В.2.2-5:2023, п. 5.5", src=GIS, group="Безпека",
+         note="Лише діючі укриття, відкриті для всіх цілодобово. Укриття шкіл і садків, куди пускають тільки учнів, не враховано."),
     dict(id="heating", title="Пункт незламності", near=[1000, 1000], norm=None, src=GIS, group="Безпека"),
     dict(id="water", title="Бювет", near=[1000, 1000], norm=None, src=GIS, group="Безпека"),
     dict(id="stop", title="Зупинка", near=[600, 500], norm=DBN_OLD, src=GIS, group="Транспорт"),
@@ -60,23 +61,49 @@ GREEN_LAYERS = {6: "ліс", 9: "бульвар", 10: "парк", 11: "скве�
 GREEN_MIN_HA = 1.0
 
 
+# Чи придатний об'єкт для будь-кого й будь-коли: у реєстрах ГІС є недіючі об'єкти й укриття лише для учнів закладу
+USABLE = {
+    "shelters": lambda p: p["actual"] != 0 and "цілодобово" in str(p["working_time"]).lower(),
+    "heating_points": lambda p: p["actual"] == 1,
+    "pump_rooms": lambda p: p["actual_buv"] == 1,
+}
+PUPILS = ("освітнього процесу",)      # режим роботи укриття, куди пускають лише учнів і працівників закладу
+
+
 def _undelta(d):
     return np.cumsum(np.array(d, dtype=np.int64))
 
 
-def snapshot_points(layer: str) -> list[tuple[float, float, str]]:
+def _columns(layer: str) -> tuple[dict, dict[str, list]]:
     s = json.loads((PUBLIC / "snapshots" / "points" / f"{layer}.json").read_text(encoding="utf-8"))
+    out = {}
+    for name, c in s["props"].items():
+        if isinstance(c, list):
+            out[name] = c
+        elif "dict" in c:
+            out[name] = [c["dict"][i] for i in c["idx"]]
+        elif "delta" in c:
+            out[name] = _undelta(c["delta"]).tolist()
+    return s, out
+
+
+def snapshot_points(layer: str) -> list[tuple[float, float, str]]:
+    s, cols = _columns(layer)
     x, y = _undelta(s["x"]) / s["scale"], _undelta(s["y"]) / s["scale"]
+    name = cols.get("name") or cols.get("address") or cols.get("name_po") or [""] * len(x)
+    addr = cols.get("address") or name
+    usable = USABLE.get(layer)
+    keep = [usable({k: v[i] for k, v in cols.items()}) for i in range(len(x))] if usable else [True] * len(x)
+    return [(float(a), float(b), str(n or t or "").strip()) for a, b, n, t, ok in zip(x, y, name, addr, keep) if ok]
 
-    def col(name):
-        c = s["props"].get(name)
-        if c is None:
-            return None
-        return c if isinstance(c, list) else [c["dict"][i] for i in c["idx"]] if "dict" in c else None
 
-    name = col("name") or col("address") or col("name_po") or [""] * len(x)
-    addr = col("address") or name
-    return [(float(a), float(b), str(n or t or "").strip()) for a, b, n, t in zip(x, y, name, addr)]
+def shelter_registry() -> dict[str, int]:
+    """Скільки укриттів у реєстрі й скільки з них справді доступні будь-кому вночі."""
+    _, c = _columns("shelters")
+    hours = [str(h or "").lower() for h in c["working_time"]]
+    active = [a != 0 for a in c["actual"]]
+    return {"total": len(hours), "active": sum(active), "open": sum(a and "цілодобово" in h for a, h in zip(active, hours)),
+            "pupils_only": sum(a and "цілодобово" not in h and any(p in h for p in PUPILS) for a, h in zip(active, hours))}
 
 
 def osm_points() -> dict[str, list[tuple[float, float, str]]]:

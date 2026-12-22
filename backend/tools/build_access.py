@@ -44,7 +44,7 @@ from app.config import settings
 from tools.build_buildings import PMTILES, RAW
 from tools.build_buildings import OUT as TILES_OUT
 from tools.services import (GREEN_MIN_HA, IDS, MULTI_STOREY, SERVICES, SNAPSHOT_OF, PUBLIC, UA, green_polygons, osm_points,
-                            recycling_points, snapshot_points)
+                            recycling_points, shelter_registry, snapshot_points)
 
 OUT = PUBLIC / "access"
 STEP_M = 10
@@ -375,7 +375,7 @@ def main() -> None:
                       for i, k in enumerate(names, 1)},
         "floors": [[a, b_, int(((floors >= a) & (floors <= b_) & (res > 0)).sum()), int(res[(floors >= a) & (floors <= b_)].sum())]
                    for a, b_ in zip(fb[::2], fb[1::2])],
-        "alerts": alert_stats(),
+        "shelters": shelter_registry(), "alerts": alert_stats(),
         "sources": ["ГІС Києва", "Портал даних Києва", "© учасники OpenStreetMap (ODbL)", "contains modified Copernicus Sentinel data 2026"],
     }
     (OUT / "city.json").write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
