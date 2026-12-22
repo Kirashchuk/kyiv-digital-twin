@@ -2,36 +2,42 @@
 //
 // Стартовий фрагмент збірки — лише MapLibre і оболонка інтерфейсу (≤ 400 КБ gzip). deck.gl із шарами (deck.ts)
 // — окремий фрагмент: його запит іде одразу, паралельно з каталогом і стилем підкладки, тож підкладка
-// з'являється, не чекаючи 3D-рушія. Панелі «Об'єкт», «Сценарії», «Участь» — окремі фрагменти, що вантажаться,
-// коли знадобляться (участь — одразу, але не блокує карту).
+// з'являється, не чекаючи 3D-рушія. Вкладки «Дані», «Планувальник», «Участь» і картка об'єкта — окремі фрагменти,
+// що вантажаться, коли знадобляться (участь — одразу, але не блокує карту).
+//
+// Задум: не «показати місто», а відповісти на питання «кому чого бракує і де це виправити»:
+// будинок (home) → місто й райони (data) → нове місце (planner) → пропозиція (participation).
 import './styles.css';
 import type { PickingInfo } from '@deck.gl/core';
 import { api, STATIC, type LayerMeta } from './api';
 import type { DeckController } from './deck';
-import { createMap, syncMapState } from './map';
+import { createMap, currentLook, syncMapState } from './map';
 import { ensureRoutes, routes } from './routes';
 import { isPointSnapshot, loadPointSnapshot } from './snapshots';
-import { state, onChange, toast } from './state';
-import { renderLayersPanel } from './ui/layers';
+import { emit, state, onChange, toast } from './state';
+import { setSunDay } from './sun';
+import { clearPaint } from './paint';
+import { initTips } from './ui/charts';
+import { renderHomeIntro, showAddress, showBuilding } from './ui/home';
+import { renderLayersPanel, syncViews } from './ui/layers';
 import { initRoutesPanel, renderRoutesPanel, routesLoadError, showRoutePick } from './ui/routes';
+import { activeTab, initTabs, mapPadding, onTab, openTab } from './ui/tabs';
 import { initTopbar, renderStatusChips } from './ui/topbar';
 
 const deckModule = import('./deck');
 const participation = import('./ui/participation');
 const objectCard = () => import('./ui/object');
-const scenarios = () => import('./ui/scenarios');
+const planner = () => import('./ui/planner');
+const dataTab = () => import('./ui/data');
 
 const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
 
 async function boot() {
   registerServiceWorker();
-  if (STATIC) {
-    const b = document.createElement('div');
-    b.id = 'static-banner';
-    b.innerHTML = 'Демо без сервера: ГІС Києва й Open-Meteo наживо, Портал даних і точкові шари — знімки, внутрішні системи — заглушки; пропозиції зберігаються лише у вашому браузері.';
-    document.body.appendChild(b);
-  }
-  initTopbar();
+  initTips();
+  initTabs();
+  initTopbar((a) => void showAddress(a.lon, a.lat, a.label));
+  renderHomeIntro();
   try {
     state.catalog = await api.catalog();
   } catch {
@@ -41,16 +47,31 @@ async function boot() {
   void loadVectorTileMeta();
   const map = await createMap();
   let deck: DeckController | null = null;
-  const kdt: any = { map, deck: null, routes: () => routes }; // для вимірювань (tools/perf.mjs) і налагодження
+  const kdt: any = { map, deck: null, state, emit, setSunDay, routes: () => routes }; // для вимірювань (tools/perf.mjs) і налагодження
   (window as any).__kdt = kdt;
 
   const onPick = (layerId: string, info: PickingInfo) => {
-    if (layerId === 'routes') showRoutePick(info);
-    else void objectCard().then((m) => m.showObject(layerId, info));
+    if (layerId === 'routes') { showRoutePick(info); return; }
+    if (layerId === 'buildings') {
+      const p = (info.object as any)?.properties ?? {};
+      if (p.objectid) void showBuilding({ oid: p.objectid, props: p });
+      return;
+    }
+    if (layerId !== 'overlay' && layerId !== 'trees') void objectCard().then((m) => m.showObject(layerId, info));
   };
-  let scenariosReady: Promise<void> | null = null;
-  const ensureScenarios = () => (scenariosReady ??= scenarios().then((m) => m.initScenarios(map)));
-  initTabs((tab) => { if (tab === 'scenarios') void ensureScenarios(); });
+  let plannerReady: Promise<typeof import('./ui/planner')> | null = null;
+  const ensurePlanner = () => (plannerReady ??= planner().then((m) => { m.initPlanner(); m.initFlood(); return m; }));
+  onTab((tab) => {
+    if (tab === 'data') void dataTab().then((m) => m.openData());
+    if (tab === 'plan' && !plannerReady) void ensurePlanner().then((m) => m.openPlan({}));
+    if (tab === 'home') renderHomeIntro();
+    // лінії й точки попереднього розділу не тягнуться далі; пропозиція (part) лишає план перед очима
+    if (tab === 'map' || tab === 'data') {
+      if (state.overlay) { state.overlay = null; emit(); }
+      if (state.paint?.key.startsWith('plan:')) clearPaint();
+    }
+  });
+  window.addEventListener('kdt:plan', (e: any) => { if (!plannerReady) void ensurePlanner().then((m) => m.openPlan(e.detail)); });
 
   // Запит шару, що ще вантажиться, скасовується, коли шар вимикають або починається новіший запит того самого
   // шару (оновлення в реальному часі), — щоб застарілі відповіді не займали канал і не перемальовували карту.
@@ -94,22 +115,35 @@ async function boot() {
     if (id === 'routes') { if (!on) state.routeSel = null; renderRoutesPanel(); }
   };
 
-  onChange(() => { syncMapState(map); deck?.render(); });
-  window.addEventListener('kdt:fly', (e: any) => map.flyTo({ center: e.detail, zoom: 16.5, pitch: 60 }));
-  // показати маршрут цілком, не під бічними панелями
-  window.addEventListener('kdt:fit', (e: any) => map.fitBounds(e.detail, {
-    padding: { top: 90, bottom: 40, left: 320, right: 410 }, maxZoom: 15.5, pitch: Math.min(map.getPitch(), 45), duration: 1200 }));
+  onChange(() => { syncMapState(map); syncViews(); deck?.render(); });
+  map.setPadding(mapPadding());
+  window.addEventListener('kdt:fly', (e: any) => map.flyTo({ center: e.detail, zoom: 16.5, pitch: 58, padding: mapPadding() }));
+  window.addEventListener('kdt:view', (e: any) => map.flyTo({ center: [e.detail.lon, e.detail.lat], zoom: e.detail.zoom, pitch: e.detail.pitch, padding: mapPadding(), duration: 1400 }));
+  // показати район чи маршрут цілком у видимій частині карти (fitBounds додає відступ карти до свого)
+  window.addEventListener('kdt:fit', (e: any) => {
+    map.setPadding(mapPadding());
+    map.fitBounds(e.detail, { padding: 50, maxZoom: 15.5, pitch: Math.min(map.getPitch(), 40), duration: 1200 });
+  });
+  window.addEventListener('kdt:layer', (e: any) => {
+    state.enabled.add(e.detail);
+    onToggle(e.detail, true);
+    if (e.detail === 'routes' || activeTab === 'map') openTab('map');
+    refreshUi(); emit();
+  });
 
   refreshUi();
   initRoutesPanel();
   syncMapState(map);
+
+  const b = Number(new URLSearchParams(location.search).get('b'));
+  if (b > 0) void showBuilding({ oid: b }).then(() => { const p = state.selected; if (p?.lon) map.jumpTo({ center: [p.lon, p.lat], zoom: 16.3, pitch: 55 }); });
 
   // 3D-рушій: фрагмент уже вантажиться з початку boot(); шари з'являються, щойно він готовий.
   deckModule.then(({ DeckController, initTrees }) => {
     const d = new DeckController(map, onPick);
     deck = d;
     kdt.deck = d;
-    initTrees(map, () => { if (state.realistic) d.render(); }); // 3D-дерева реалістичного режиму (trees.ts)
+    initTrees(map, () => d.footprints(), () => { if (currentLook() === 'realistic') d.render(); }); // 3D-дерева реалістичного режиму (trees.ts)
     d.render();
     d.startRefresh((id) => load(id, 'low'));
   }).catch((e) => { console.error(e); toast('Не вдалося завантажити 3D-рушій карти. Оновіть сторінку.', 10000); });
@@ -128,7 +162,14 @@ async function boot() {
     reloadProposals(),
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
-  idle(() => { void objectCard(); void ensureScenarios(); });
+  idle(() => { void objectCard(); void dataTab(); void planner(); });
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план
+  const q = new URLSearchParams(location.search);
+  if (q.get('plan')) {
+    const m = await ensurePlanner();
+    const plan = m.planFromUrl(q);
+    if (plan) void m.openPlan(plan);
+  }
 }
 
 /** Паспорт знімка векторних тайлів (дата, кількість) — для панелі шарів і «Джерел даних». */
@@ -155,16 +196,6 @@ function registerServiceWorker() {
   if (new URLSearchParams(location.search).has('nosw')) return; // для порівняльних вимірювань
   const url = `${import.meta.env.BASE_URL}sw.js?v=${__BUILD_ID__}&t=${__TILES_ID__}`;
   navigator.serviceWorker.register(url).catch((e) => console.warn('service worker', e));
-}
-
-function initTabs(onOpen: (tab: string) => void) {
-  document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
-    b.addEventListener('click', () => {
-      document.querySelectorAll('.tabs button, .tab').forEach((el) => el.classList.remove('active'));
-      b.classList.add('active');
-      document.getElementById(`tab-${b.dataset.tab}`)!.classList.add('active');
-      onOpen(b.dataset.tab!);
-    }));
 }
 
 void boot();

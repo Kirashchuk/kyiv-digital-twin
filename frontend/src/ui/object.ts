@@ -1,10 +1,9 @@
-// Картка об'єкта двійника: атрибути, стан, зв'язки, обмеження + сонячний сценарій для будівель.
+// Картка об'єкта (укриття, зупинка, станція, майданчик, район): атрибути, стан, зв'язки, обмеження. Будівлі — у «Мій будинок».
 import type { PickingInfo } from '@deck.gl/core';
 import { api } from '../api';
 import { state, esc, modeBadge, toast } from '../state';
 import { appendStopRoutes } from './routes';
-import { describeLook, describeRoof, groundFor, heightFor, roofName, roofShapeFor } from '../appearance';
-import { ROOF_SHAPES } from '../roofs-geometry';
+import { openTab } from './tabs';
 
 const REL: Record<string, string> = {
   nearest_shelter: 'Найближче укриття', nearest_heating_point: 'Пункт незламності', nearest_metro: 'Станція метро',
@@ -20,13 +19,9 @@ const ATTR: Record<string, string> = {
   type_building: 'Тип будівлі', owner: 'Власник / утримувач', type_ownership: 'Форма власності', working_time: 'Режим роботи',
   status_object: 'Статус', type_object: 'Тип об’єкта', square: 'Площа, м²', name: 'Назва', line: 'Лінія',
   balanceHolderName: 'Балансоутримувач', status: 'Статус', ploshcha: 'Площа, км²', naselenya: 'Населення (за ГІС)',
-  height_3d: 'Висота в 3D-моделі', height_source: 'Джерело висоти', part_3d: 'Частина будівлі (LoD2)', roof_3d: 'Дах у 3D-моделі', look_3d: 'Вигляд у 3D-моделі', ground_3d: 'Позначка землі (рельєф)', street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
+  street_type_text: 'Тип вулиці', street_name: 'Вулиця', num_addr: 'Номер',
   code1: 'Код зупинки (ГІС)', name_eng: 'Назва латиницею',
   gustota: 'Густота, осіб/км²', code_ua: 'Код КАТОТТГ', area: 'Площа, м²', inventoryDate: 'Інвентаризація', elements: 'Обладнання',
-};
-const HEIGHT_SRC: Record<string, string> = {
-  gis: 'ГІС Києва (поверховість)', osm: 'OpenStreetMap (ГІС без поверховості)',
-  est: 'оцінка за сусідніми будинками, для великих — і за супутниковою моделлю GlobalBuildingAtlas (немає в ГІС і OSM)',
 };
 const HIDE = new Set(['id', 'creator', 'editor', 'creationdate', 'editdate', 'koatyy1', 'objectid', 'globalid', 'globalid_1', 'guid', 'rgb', 'Shape__Area', 'Shape__Length']);
 
@@ -38,42 +33,12 @@ function centroid(geom: any): [number, number] {
 }
 
 export async function showObject(layerId: string, info: PickingInfo) {
-  const tab = document.getElementById('tab-object')!;
+  const tab = document.getElementById('object-body')!;
   let f: any = info.object;
   let props = f.properties ?? f;
-  // Векторні тайли будівель легкі (геометрія в координатах тайла, лише поверховість і адреса):
-  // повний запис і точна геометрія — на вимогу з ГІС Києва за objectid.
-  let geom = layerId === 'buildings' ? null : f.geometry;
-  document.querySelector<HTMLButtonElement>('[data-tab=object]')!.click();
+  let geom = f.geometry;
+  openTab('object');
   tab.innerHTML = '<p class="hint">Збираю дані з джерел…</p>';
-  if (layerId === 'buildings' && props.objectid != null) {
-    // висота 3D-моделі: поверховість ГІС → OpenStreetMap → оцінка (tools/heights.py); виміряна висота OSM — пріоритетна
-    const fl = props.floors || 1;
-    const pitched = roofShapeFor(props.objectid, fl)[0] !== 'flat';
-    const hm = Math.round(heightFor(fl, props.h || 0) * 10) / 10;
-    const height = {
-      height_3d: props.h > 0 ? `${hm} м (виміряна, OpenStreetMap) · ${fl} пов.` : `${hm} м${pitched ? ' до карниза' : ''} · ${fl} пов.`,
-      height_source: HEIGHT_SRC[props.src ?? 'gis'] ?? props.src,
-    } as Record<string, string>;
-    const roof = describeRoof(props.objectid, fl);
-    if (roof) height.roof_3d = roof;
-    if (props.part) {
-      // клікнули по частині будівлі з OSM (building:part): висоти й дах — саме цієї частини
-      height.height_3d = `${hm} м — верх частини (OpenStreetMap)`;
-      height.height_source = 'OpenStreetMap: height / building:levels частини (будівля в ГІС — одним контуром)';
-      height.part_3d = `${props.mh > 0 ? `від ${props.mh} м ` : 'від землі '}до ${hm} м; решта будівлі — окремі частини (OSM building:part)`;
-      height.roof_3d = props.rs > 0 ? `${roofName(ROOF_SHAPES[props.rs - 1])} (за OpenStreetMap)${props.rh > 0 ? `, ${props.rh} м` : ''}` : 'плаский (форму не вказано в OSM)';
-    }
-    const look = describeLook(props.objectid, fl);
-    if (look) height.look_3d = look;
-    const gr = groundFor(props.objectid);
-    if (gr) height.ground_3d = `${Math.round(gr[0] + gr[1])} м над рівнем моря (відкрита модель рельєфу ≈30 м)`;
-    try {
-      const r = await api.objectById('buildings', props.objectid);
-      if (r.feature) { f = r.feature; props = { ...r.feature.properties }; geom = r.feature.geometry; }
-    } catch { /* лишаємо дані тайла */ }
-    props = { ...height, ...props }; // висота — першими рядками картки
-  }
   geom ??= { type: 'Point', coordinates: (info.coordinate ?? []).slice(0, 2) };
   const [lon, lat] = centroid(geom);
   try {
@@ -81,29 +46,19 @@ export async function showObject(layerId: string, info: PickingInfo) {
     state.selected = { layerId, feature: f, twin: o };
     const row = (k: string, v: unknown, prov?: any) =>
       `<tr><th>${esc(k)}</th><td>${esc(Array.isArray(v) ? v.join(', ') : v ?? '—')}${prov ? ` ${modeBadge(prov.mode, prov.synthetic)}` : ''}</td></tr>`;
+    // Синтетичні значення (ІАС «Майно», теплопостачання) у картці не показуємо: вигаданий стан об'єкта вводить в оману.
+    const real = (list: any[]) => list.filter((x) => !x.provenance?.synthetic);
+    const block = (title: string, rows: string) => (rows ? `<h3>${title}</h3><table>${rows}</table>` : '');
     tab.innerHTML = `
-      <div class="obj-head"><div class="cls">${esc(o.object_class)}</div><h2>${esc(o.label)}</h2>
-        <div class="prov">Основні дані: ${modeBadge(o.provenance.mode, o.provenance.synthetic)}</div></div>
-      <h3>Атрибути</h3><table>${Object.entries(o.attributes).filter(([k, v]) => !HIDE.has(k) && v !== null && v !== '' && typeof v !== 'object')
-        .slice(0, 18).map(([k, v]) => row(ATTR[k] ?? k, v)).join('')}</table>
-      <h3>Стан</h3><table>${o.state.map((s: any) => row(STATE[s.name] ?? s.name, s.value, s.provenance)).join('') || '<tr><td>—</td></tr>'}</table>
-      <h3>Зв'язки</h3><table>${o.relations.map((r: any) => row(REL[r.kind] ?? r.kind,
-        `${r.target_label}${r.distance_m != null ? ` · ${Math.round(r.distance_m)} м` : ''}`, r.provenance)).join('')}</table>
-      <h3>Обмеження користування</h3><table>${o.restrictions.map((s: any) => row(s.name, s.value, s.provenance)).join('') || '<tr><td>не виявлено в доступних джерелах</td></tr>'}</table>
-      ${layerId === 'buildings' && ['Polygon', 'MultiPolygon'].includes(geom.type) ? `<button id="btn-solar" class="primary">Розрахувати сонячний потенціал даху</button><div id="solar-out"></div>` : ''}
-      <button id="btn-propose-here" class="ghost">Запропонувати зміну для цього об'єкта</button>`;
+      <p class="sub">${esc(o.object_class)} ${modeBadge(o.provenance.mode, o.provenance.synthetic)}</p><h1>${esc(o.label)}</h1>
+      ${block('Відомості', Object.entries(o.attributes).filter(([k, v]) => !HIDE.has(k) && v !== null && v !== '' && typeof v !== 'object')
+        .slice(0, 18).map(([k, v]) => row(ATTR[k] ?? k, v)).join(''))}
+      ${block('Стан', real(o.state).map((s: any) => row(STATE[s.name] ?? s.name, s.value, s.provenance)).join(''))}
+      ${block('Поруч', real(o.relations).map((r: any) => row(REL[r.kind] ?? r.kind,
+        `${r.target_label}${r.distance_m != null ? ` · ${Math.round(r.distance_m)} м` : ''}`)).join(''))}
+      ${block('Обмеження користування', real(o.restrictions).map((s: any) => row(s.name, s.value, s.provenance)).join(''))}
+      <button id="btn-propose-here" class="ghost">Подати пропозицію щодо цього об'єкта</button>`;
     if (layerId === 'stops') void appendStopRoutes(tab, props.code1);
-    document.getElementById('btn-solar')?.addEventListener('click', async () => {
-      const w = state.results.get('weather');
-      const today = w && !w.synthetic ? w.data?.daily?.shortwave_radiation_sum?.[0] : null;
-      const r = await api.solar({ geometry: geom, today_radiation_mj_m2: today ?? null });
-      document.getElementById('solar-out')!.innerHTML = `<table>
-        ${row('Площа даху', `${r.roof_area_m2} м²`)}${row('Придатна площа', `${r.usable_area_m2} м²`)}
-        ${row('Потужність СЕС (оцінка)', `${r.installed_kwp_estimate} кВт піку`)}
-        ${row('Виробіток за рік (оцінка)', `${r.annual_kwh_estimate.toLocaleString('uk-UA')} кВт·год`)}
-        ${r.today_kwh_estimate != null ? row('Виробіток сьогодні (за Open-Meteo)', `${r.today_kwh_estimate} кВт·год`) : ''}
-        </table><p class="hint small">${esc(r.note)}</p>`;
-    });
     document.getElementById('btn-propose-here')?.addEventListener('click', () => {
       window.dispatchEvent(new CustomEvent('kdt:propose', { detail: { lon, lat, about: `${o.object_class}: ${o.label}`, layer: layerId } }));
     });

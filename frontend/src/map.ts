@@ -10,6 +10,9 @@ import { state, terrainExaggeration } from './state';
 import { applyLook, buildStyle } from './basemap';
 import { daylight, sunTimestamp } from './sun';
 
+/** Реалістичний вигляд — поки карта не показує аналіз: на ньому кольори будинків означають дані. */
+export const currentLook = () => (state.realistic && !state.paint ? 'realistic' as const : 'analytic' as const);
+
 export const KYIV_CENTER: [number, number] = [30.5234, 50.4501];
 // Перевірка доступності векторних тайлів OpenFreeMap (TileJSON); стиль — власний (basemap.ts).
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
@@ -19,7 +22,7 @@ const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{
 const OFFLINE_STYLE: StyleSpecification = {
   version: 8,
   sources: {},
-  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0b1220' } }],
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9e7e1' } }],
 };
 
 let bindings: ReturnType<typeof buildStyle>['bindings'] = [];
@@ -28,7 +31,7 @@ async function loadStyle(): Promise<StyleSpecification | string> {
   try {
     const r = await fetch(TILEJSON_URL, { signal: AbortSignal.timeout(6000) });
     if (r.ok) {
-      const built = buildStyle(state.realistic ? 'realistic' : 'analytic', daylight(sunTimestamp(state.sunMinutes)).sky);
+      const built = buildStyle(currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky);
       bindings = built.bindings;
       return built.style;
     }
@@ -40,10 +43,11 @@ export async function createMap(): Promise<maplibregl.Map> {
   const map = new maplibregl.Map({
     container: 'map',
     style: await loadStyle(),
-    center: KYIV_CENTER,
-    zoom: 12.3,
-    pitch: 55,
-    bearing: -18,
+    // перший кадр — Старий Київ зблизька: одразу видно, що це місто з будинків, а не схема
+    center: [30.5165, 50.4525],
+    zoom: 15.2,
+    pitch: 57,
+    bearing: -20,
     maxPitch: 80,
     hash: true,
     attributionControl: { compact: true },
@@ -115,6 +119,8 @@ function syncFlatBuildings(map: maplibregl.Map) {
   for (const l of map.getStyle()?.layers ?? []) {
     if ((l as any)['source-layer'] === 'building' && l.type === 'fill') map.setLayoutProperty(l.id, 'visibility', show ? 'visible' : 'none');
   }
+  // назви місцевостей над 3D-будинками малює labels.ts
+  if (map.getLayer('label-place')) map.setLayoutProperty('label-place', 'visibility', show ? 'visible' : 'none');
 }
 
 export function syncMapState(map: maplibregl.Map) {
@@ -122,5 +128,5 @@ export function syncMapState(map: maplibregl.Map) {
   setFlood(map, state.floodLevel);
   syncFlatBuildings(map);
   // день/ніч підкладки й неба — за висотою сонця у вибраний час; аналітичний вигляд — темна палітра
-  if (bindings.length) applyLook(map, bindings, state.realistic ? 'realistic' : 'analytic', daylight(sunTimestamp(state.sunMinutes)).sky);
+  if (bindings.length) applyLook(map, bindings, currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky);
 }

@@ -56,13 +56,15 @@ export function vehicleLayer(meta: LayerMeta, res: LayerResult) {
     data,
     pickable: true,
     radiusUnits: 'pixels',
-    getRadius: (s) => (s.alive ? 3.5 : 0),
+    billboard: true,
+    parameters: { depthCompare: 'always', depthWriteEnabled: false } as any,
+    getRadius: (s) => (s.alive ? 4.5 : 0),
     getPosition: (s) => s.position,
     getFillColor: (s) => VEHICLE_COLORS[s.properties?.kind] ?? VEHICLE_COLORS.other,
     stroked: true,
     lineWidthUnits: 'pixels',
     getLineWidth: 1,
-    getLineColor: [2, 6, 23, 200],
+    getLineColor: [255, 255, 255, 255],
     // рівномірний рух за весь інтервал оновлення; поява й зникнення — коротке згасання
     transitions: { getPosition: { duration: interval, easing: (t: number) => t }, getRadius: 600 },
   });

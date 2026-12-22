@@ -31,6 +31,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run build:static
       - name: Бюджет стартового JS (≤ 400 КБ gzip)
         run: node tools/bundle_budget.mjs dist-static --max-kb=400

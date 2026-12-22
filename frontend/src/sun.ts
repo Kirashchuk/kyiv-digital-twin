@@ -25,9 +25,14 @@ function kyivOffsetMinutes(d: Date): number {
   const m = s.match(/GMT([+-]\d+)(?::(\d+))?/);
   return m ? +m[1] * 60 + Math.sign(+m[1]) * +(m[2] ?? 0) : 120;
 }
-/** Мітка часу (мс) для хвилин доби за київським часом — сьогодні. */
+/** День, для якого рахується сонце: null — сьогодні, інакше [місяць 1…12, число] поточного року. */
+let sunDay: [number, number] | null = [6, 21];
+export function setSunDay(d: [number, number] | null) { sunDay = d; }
+export const getSunDay = () => sunDay;
+
+/** Мітка часу (мс) для хвилин доби за київським часом у вибраний день (setSunDay). */
 export function sunTimestamp(minutes: number): number {
-  const now = new Date();
+  const now = sunDay ? new Date(Date.UTC(new Date().getUTCFullYear(), sunDay[0] - 1, sunDay[1], 12)) : new Date();
   const midnightUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   return midnightUtc + (minutes - kyivOffsetMinutes(now)) * 60_000;
 }
