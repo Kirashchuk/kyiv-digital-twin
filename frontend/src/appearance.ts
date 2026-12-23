@@ -97,6 +97,7 @@ export interface Appearance {
   roofScenes: string[];                                // знімки, з яких виміряно дахи
   types: Uint8Array | null;                            // objectid → тип забудови (TYPE)
   shops: Uint8Array | null;                            // objectid → код вітрин першого поверху (tools/build_shopfronts.py)
+  photoWalls: Map<number, RGB>;                        // objectid → фарба стін за фото з Вікісховища (tools/build_walls.py)
   counts: Record<string, number>;
   osmCount: number;
 }
@@ -139,7 +140,7 @@ export function loadAppearance(): Promise<Appearance | null> {
   pending ??= (async () => {
     const base = `${import.meta.env.BASE_URL}tiles/buildings/`;
     try {
-      const [bin, meta, tiles, roofs, roofMeta, types, shops] = await Promise.all([
+      const [bin, meta, tiles, roofs, roofMeta, types, shops, photo] = await Promise.all([
         fetch(`${base}appearance.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
         fetch(`${base}appearance.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))),
         fetch(`${base}meta.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
@@ -147,6 +148,7 @@ export function loadAppearance(): Promise<Appearance | null> {
         fetch(`${base}roofs.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
         fetchKdt('tiles/buildings/types.kdt').catch(() => null),
         fetchKdt('tiles/buildings/shopfronts.kdt').catch(() => null),
+        fetch(`${base}walls.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
       ]);
       const osm = new Map<number, [RGB | null, RGB | null, string]>();
       for (const [k, v] of Object.entries<string>(meta.osm ?? {})) {
@@ -159,6 +161,7 @@ export function loadAppearance(): Promise<Appearance | null> {
         roofDefaults: meta.roof_defaults ?? {},
         heightModel: hm?.a != null ? { a: hm.a, b: hm.b, minFloors: hm.min_floors ?? 3, mpf: hm.below_m_per_floor ?? 3 } : null,
         roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => ochre(steel(hex(c)))), roofScenes: roofMeta.scenes ?? [], types, shops,
+        photoWalls: new Map(Object.entries<string>(photo.walls ?? {}).map(([k, c]) => [+k, hex(c)])),
         ground: null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);
@@ -288,6 +291,7 @@ export function lookFor(oid: number, floors: number): Look {
     if (o[0]) wall = o[0];
     if (o[1]) roof = cls === 'religious' ? o[1] : ochre(o[1]);
   }
+  wall = appearance?.photoWalls.get(oid) ?? wall;          // фото точніше за назву кольору в OSM
   return { wall, roof, win, seed: (h >>> 16) & 255, shops: appearance?.shops?.[oid] ?? 0 };
 }
 
@@ -311,7 +315,16 @@ export function describeLook(oid: number, floors: number): string | null {
   const o = appearance.osm.get(oid);
   const roof = o?.[1] ? 'колір даху з OpenStreetMap' : measuredRoof(oid) ? 'колір даху зі знімків Sentinel-2' : 'колір даху типовий';
   const name = t && ![TYPE.apartment, TYPE.public, TYPE.industrial, TYPE.garage].includes(t as any) ? TYPE_UK[t] : CLASS_UK[cls];
-  return `${name}${known ? ' (призначення за ГІС Києва, тип за формою і поверховістю)' : ' (оцінка за розміром і поверховістю)'}; ${o?.[0] ? 'колір стін з OpenStreetMap' : 'фасад типовий'}${appearance.shops?.[oid] ? ', вітрини там, де на картах є заклади' : ''}, ${roof}`;
+  return `${name}${known ? ' (призначення за ГІС Києва, тип за формою і поверховістю)' : ' (оцінка за розміром і поверховістю)'}; ${appearance.photoWalls.has(oid) ? 'колір стін за фотографією' : o?.[0] ? 'колір стін з OpenStreetMap' : 'фасад типовий'}${appearance.shops?.[oid] ? ', вітрини там, де на картах є заклади' : ''}, ${roof}`;
+}
+
+let photoNames: Promise<Record<string, string>> | null = null;
+/** Сторінка Вікісховища з фото, за яким пофарбовано стіни: там автор і ліцензія. Список (≈130 КБ) — лише на вимогу. */
+export async function wallPhoto(oid: number): Promise<string | null> {
+  if (!appearance?.photoWalls.has(oid)) return null;
+  photoNames ??= fetch(`${import.meta.env.BASE_URL}tiles/buildings/wall-photos.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const name = (await photoNames)[oid];
+  return name ? `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(name)}` : null;
 }
 
 const ROOF_UK: Record<string, string> = {

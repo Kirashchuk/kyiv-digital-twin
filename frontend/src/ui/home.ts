@@ -4,7 +4,7 @@ import {
   addressOf, byGroup, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadWalk, pct, people, plural, radiusAt, shareCloser, walkMinutes, type Service,
 } from '../access';
 import { api } from '../api';
-import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadGround, roofShapeFor } from '../appearance';
+import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadGround, roofShapeFor, wallPhoto } from '../appearance';
 import { homeFacts } from '../open-data';
 import { BAND, hexRgb, paintNeeds, paintService } from '../paint';
 import { emit, esc, state, toast } from '../state';
@@ -218,7 +218,7 @@ async function details(ref: BuildingRef) {
   const box = document.getElementById('b-details')!;
   let p: any = ref.props ?? {}, geom: any = null;
   try { const r = await api.objectById('buildings', ref.oid); if (r.feature) { p = { ...r.feature.properties, ...ref.props }; geom = r.feature.geometry; } } catch { /* ГІС не відповіла */ }
-  await loadGround();
+  const [photo] = await Promise.all([wallPhoto(ref.oid), loadGround()]);
   const fl = Number(p.floors) || 1;
   const h = Math.round(heightFor(fl, ref.props?.h || 0) * 10) / 10;
   const gr = groundFor(ref.oid);
@@ -227,6 +227,7 @@ async function details(ref: BuildingRef) {
     ${tr('Висота в моделі', `${h} м${roofShapeFor(ref.oid, fl)[0] !== 'flat' ? ' до карниза' : ''}, ${ref.props?.h ? 'виміряна в OpenStreetMap' : SRC[ref.props?.src ?? 'gis']}`)}
     ${tr('Дах', esc(describeRoof(ref.oid, fl) ?? '—'))}
     ${tr('Вигляд', esc(describeLook(ref.oid, fl) ?? '—'))}
+    ${photo ? tr('Фото', `<a href="${esc(photo)}" target="_blank" rel="noopener">на Вікісховищі</a>, автор і ліцензія на сторінці фото`) : ''}
     ${gr ? tr('Висота землі', `${Math.round(gr[0] + gr[1])} м над рівнем моря`) : ''}</table>
     ${geom && ['Polygon', 'MultiPolygon'].includes(geom.type) ? '<button id="b-solar" class="ghost">Оцінити сонячну станцію на даху</button><div id="solar-out"></div>' : ''}`;
   document.getElementById('b-solar')?.addEventListener('click', async () => {
