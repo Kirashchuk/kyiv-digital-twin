@@ -30,9 +30,21 @@ in vec4 buildingStyles;
 in vec4 roofNormals; // дах: xyz — нормаль (0…1 ↔ −1…1), w·255 — вид: 1 схил, 2 фронтон чи стінка надбудови, 3 пласка деталь; 0 — слід будівлі
 out vec4 vWall;   // стіна: x — відстань уздовж стіни, м; y — висота точки, м; z — довжина стіни, м; w — висота будівлі, м
                   // дах: xy — місцеві метри (схід, північ); zw — напрямок схилу
-out vec4 vStyle;  // x — тип фасаду; y — «зерно» будівлі 0…1; z — 1 стіна, 0 дах, 2 фронтон; w — варіант (вітрини, акценти)
+out vec4 vStyle;  // x — тип фасаду; y — «зерно» будівлі 0…1; z — 1 стіна, 0 дах, 2 фронтон; w — стіна: частка першого поверху під вітринами
 out vec3 vBase;   // колір фасаду до освітлення
 out float vDist;  // відстань до камери, км
+
+// Код вітрин будівлі (tools/build_shopfronts.py): біти 7–6 — частка, 5 і 4 — ще й сусідня стіна праворуч чи ліворуч,
+// 3–0 — румб стіни до вулиці. Стіни, що дивляться у двір, вітрин не мають.
+float bld_shops(vec2 n) {
+  int code = int(buildingStyles.z * 255.0 + 0.5);
+  if (code < 64) return 0.0;
+  float a = float(code & 15) * 0.392699;
+  vec2 f = vec2(cos(a), sin(a));
+  bool on = dot(n, f) > 0.8 || ((code & 32) != 0 && dot(n, vec2(f.y, -f.x)) > 0.8) || ((code & 16) != 0 && dot(n, vec2(-f.y, f.x)) > 0.8);
+  int level = code >> 6;
+  return !on ? 0.0 : level == 1 ? 0.15 : level == 2 ? 0.4 : 0.85;
+}
 `;
 
 const VS_MAIN_END = /* glsl */ `\
@@ -42,11 +54,11 @@ const VS_MAIN_END = /* glsl */ `\
   vec2 bldD = (nextPos.xy - pos.xy) + (nextPos64Low.xy - pos64Low.xy);
   float bldLen = length(bldD * vec2(111320.0 * cos(radians(pos.y)), 110540.0));
   vWall = vec4(positions.x * bldLen, positions.y * bldTop, bldLen, bldTop);
-  vStyle = vec4(buildingStyles.x * 255.0, buildingStyles.y, 1.0, buildingStyles.z);
+  vStyle = vec4(buildingStyles.x * 255.0, buildingStyles.y, 1.0, bld_shops(geometry.normal.xy));
 #else
   vWall = vec4(((vertexPositions.xy - vec2(30.5, 50.45)) + vertexPositions64Low.xy) * vec2(70900.0, 110540.0), 0.0, 0.0);
   float bldKind = floor(roofNormals.w * 255.0 + 0.5);
-  vStyle = vec4(buildingStyles.x * 255.0, buildingStyles.y, bldKind > 1.5 && bldKind < 2.5 ? 2.0 : 0.0, buildingStyles.z);
+  vStyle = vec4(buildingStyles.x * 255.0, buildingStyles.y, bldKind > 1.5 && bldKind < 2.5 ? 2.0 : 0.0, 0.0);
   if (solidPolygon.extruded && (bldKind > 0.5 || building.realism > 0.5)) {
     // верх призми — горизонтальний; схили скатного даху, фронтони й надбудови — зі своєю нормаллю (roofs-worker.ts)
     vec3 bldRaw = roofNormals.xyz * 2.0 - 1.0;
@@ -102,7 +114,7 @@ vec3 bld_facade(vec3 lit) {
   float style = floor(vStyle.x + 0.5);
   float u = vWall.x, v = vWall.y, len = vWall.z, H = vWall.w;
   float du = max(fwidth(u), 1e-4), dv = max(fwidth(v), 1e-4);
-  float seed = vStyle.y;
+  float seed = floor(vStyle.y * 255.0 + 0.5) / 255.0;       // інтерполяція дає похибку в останніх бітах, а хеш перетворював її на кольорові цятки
   float ao = mix(0.66, 1.0, smoothstep(0.0, 5.0, v));      // затінення біля землі
   // патьоки й вицвілість: легка нерівномірність тону великої стіни
   float worn = 0.95 + 0.1 * bld_noise(vec2(u * 0.22 + seed * 91.0, v * 0.09));
@@ -201,21 +213,32 @@ vec3 bld_facade(vec3 lit) {
     c = mix(c, b, 1.0 - smoothstep(hw - du, hw + du, abs(fu)));
   }
 
-  // Перший поверх: під'їзд із дашком під сходовою кліткою або вітрини вздовж вулиць
-  if (v < fH && inside >= 0.0) {
-    float shop = (style == 3.0 || style == 11.0 || style == 12.0 || style == 4.0) && len > 9.0 ? step(0.45, vStyle.w) : 0.0;
-    if (stair > 0.5) {
+  // Перший поверх: вітрини на стінах, що виходять на вулицю, — лише де в будинку справді є заклади; решта — під'їзди
+  if (v < fH) {
+    float shop = 0.0, bay = floor(col / 3.0);
+    if (vStyle.w > 0.05 && style != 5.0 && style != 6.0 && uc >= 0.0 && uc < nCols) {
+      float bays = ceil(nCols / 3.0);
+      shop = max(step(bld_hash(vec2(bay * 1.9 + seed * 23.0, seed * 5.0 + 0.7)), vStyle.w), 1.0 - step(0.5, abs(bay - floor(bld_hash(vec2(seed * 71.0, 4.0)) * bays))));
+    }
+    if (shop > 0.5) {
+      float hTop = min(fH - 0.55, 3.0);                      // верх скла: під вивіскою, яка лишається в межах поверху
+      float pane = bld_box(fu, v, period * 0.44, 0.4, hTop, du, dv);
+      float k = bld_hash(vec2(bay + seed * 41.0, 2.0));
+      vec3 inside1 = mix(vec3(1.0, 0.84, 0.60), vec3(0.95, 0.97, 1.0), step(0.6, k));
+      vec3 day = mix(dayGlass * 1.25, inside1 * (0.42 + 0.2 * r) * (0.6 + 0.4 * shade), 0.5);      // крізь скло видно освітлену крамницю
+      vec3 inShop = mix(day, inside1 * (0.62 + 0.3 * r), building.night * step(0.25, k));
+      float door = step(abs(mod(col, 3.0) - 1.0), 0.5);
+      inShop *= 1.0 - 0.35 * door * (1.0 - smoothstep(0.03, 0.03 + du, abs(abs(fu) - 0.5))) * step(v, 2.3) * fine;
+      inShop *= 0.8 + 0.2 * smoothstep(0.4, 1.3, v);
+      c = mix(mix(wall * 0.9, vec3(0.80, 0.80, 0.78) * shade * mix(1.0, 0.4, building.night), 0.35), inShop, pane);
+      vec3 sign = k < 0.2 ? vec3(0.32, 0.36, 0.41) : k < 0.38 ? vec3(0.62, 0.25, 0.20) : k < 0.54 ? vec3(0.20, 0.46, 0.34) : k < 0.74 ? vec3(0.86, 0.83, 0.75) : k < 0.88 ? vec3(0.24, 0.38, 0.58) : vec3(0.80, 0.60, 0.28);
+      float edge = 1.0 - smoothstep(period * 1.5 - 0.25 - du, period * 1.5 - 0.25 + du, abs((uc - bay * 3.0 - 1.5) * period));   // вивіска на всю крамницю
+      c = mix(c, sign * mix(0.25 + 0.75 * shade, 0.95, building.night), bld_box(0.0, v, 1.0, hTop + 0.1, min(hTop + 0.6, fH - 0.05), du, dv) * edge * 0.92);
+    } else if (stair > 0.5) {
       float door = bld_box(fu, v, 0.75, 0.1, 2.25, du, dv);
       c = mix(c, vec3(0.24, 0.22, 0.21) * (0.4 + 0.6 * shade), door);
       c = mix(c, vec3(0.70, 0.69, 0.66) * shade, bld_box(fu, v, 1.3, 2.4, 2.65, du, dv));
       c += vec3(1.0, 0.78, 0.45) * building.night * 0.5 * bld_box(fu, v, 0.9, 1.9, 2.4, du, dv);
-    } else if (shop > 0.5 && uc >= 0.0 && uc < nCols) {
-      float pane = bld_box(fu, v, period * 0.42, 0.45, 2.75, du, dv);
-      vec3 inShop = mix(dayGlass * 1.1, vec3(1.0, 0.86, 0.62) * (0.55 + 0.35 * r), building.night * step(0.35, r2));
-      c = mix(wall * 0.88, inShop, pane);
-      float k = bld_hash(vec2(floor(col / 3.0) + seed * 41.0, 2.0));
-      vec3 sign = k < 0.3 ? vec3(0.30, 0.34, 0.38) : k < 0.5 ? vec3(0.42, 0.24, 0.20) : k < 0.65 ? vec3(0.22, 0.34, 0.30) : k < 0.8 ? vec3(0.72, 0.68, 0.58) : vBase * 0.8;
-      c = mix(c, sign * mix(shade, 0.8, building.night), bld_box(fu, v, period * 0.5, 2.85, 3.3, du, dv) * 0.9);
     }
   }
 

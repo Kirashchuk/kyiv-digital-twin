@@ -113,7 +113,7 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
     if (wc && wc[i] > 0) { const c = partColor(wc[i]); wall[k] = c[0]; wall[k + 1] = c[1]; wall[k + 2] = c[2]; }
     if (rc && rc[i] > 0) { const c = partColor(rc[i]); roof[k] = c[0]; roof[k + 1] = c[1]; roof[k + 2] = c[2]; }
-    style[k] = look.win; style[k + 1] = look.seed; style[k + 2] = look.variant;
+    style[k] = look.win; style[k + 1] = look.seed; style[k + 2] = look.shops;
     pos[i * 3] = xy[i * size]; pos[i * 3 + 1] = xy[i * size + 1];
     src[i] = i;
     if (mh) low[i] = mh[i];

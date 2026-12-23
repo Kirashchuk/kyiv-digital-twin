@@ -8,7 +8,8 @@
 #     кольори з OpenStreetMap) — разом із тайлами або окремо, теж лише вручну;
 #   * супутник і доступність (tools/build_satellite.py, tools/build_access.py, ≈10 хв: кольори дахів, зелень, пішохідні відстані
 #     від кожного будинку до 13 послуг, мешканці, показники районів) — разом із тайлами або окремо, лише вручну;
-#   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) — лише вручну.
+#   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) і вітрини перших
+#     поверхів (tools/build_shopfronts.py, ≈20 с: заклади Overture Maps) — лише вручну.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
 # На pull request — пробний запуск без коміту: перевіряє, що ГІС і Портал даних доступні з раннерів GitHub.
 name: Оновлення знімків даних
@@ -31,7 +32,7 @@ on:
         type: boolean
         default: false
       streets:
-        description: "Перебудувати контури вулиць і розмітку (≈5 хв)"
+        description: "Перебудувати контури вулиць, розмітку й вітрини (≈5 хв)"
         type: boolean
         default: false
   pull_request:
@@ -82,11 +83,12 @@ jobs:
           python -m tools.build_buildings --raw-only
           python -m tools.build_satellite
           python -m tools.build_access
-      - name: Контури вулиць
+      - name: Контури вулиць і вітрини
         if: github.event_name == 'workflow_dispatch' && inputs.streets
         run: |
           python -m tools.build_buildings --raw-only
           python -m tools.build_streets
+          python -m tools.build_shopfronts
       - name: Перевірка знімків
         run: python -m pytest -q
       - name: Що змінилося

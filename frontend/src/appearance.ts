@@ -96,6 +96,7 @@ export interface Appearance {
   roofPalette: RGB[];
   roofScenes: string[];                                // знімки, з яких виміряно дахи
   types: Uint8Array | null;                            // objectid → тип забудови (TYPE)
+  shops: Uint8Array | null;                            // objectid → код вітрин першого поверху (tools/build_shopfronts.py)
   counts: Record<string, number>;
   osmCount: number;
 }
@@ -123,6 +124,13 @@ export function pigment(c: RGB): RGB {
 /** Синюваті дахи на знімку відтінені серпанком і під теплим сонцем моделі здаються фіалковими: повертаємо сталевий відтінок. */
 const steel = ([r, g, b]: RGB): RGB => (b > g + 6 && r > g - 8 ? [Math.round(r - (b - g) * 0.55), Math.round(g + (b - g) * 0.2), b] : [r, g, b]);
 
+/** Жовтий дах в OSM на бані — золото, а на звичайному будинку — вицвіла вохра: без цього він світився на карті. */
+const ochre = ([r, g, b]: RGB): RGB => {
+  if (Math.min(r, g) - b < 40 || Math.abs(r - g) > 40) return [r, g, b];
+  const m = (r + g + b) / 3;
+  return [r, g, b].map((v) => Math.round((m + (v - m) * 0.45) * 0.86)) as RGB;
+};
+
 let pending: Promise<Appearance | null> | null = null;
 export let appearance: Appearance | null = null;
 
@@ -131,13 +139,14 @@ export function loadAppearance(): Promise<Appearance | null> {
   pending ??= (async () => {
     const base = `${import.meta.env.BASE_URL}tiles/buildings/`;
     try {
-      const [bin, meta, tiles, roofs, roofMeta, types] = await Promise.all([
+      const [bin, meta, tiles, roofs, roofMeta, types, shops] = await Promise.all([
         fetch(`${base}appearance.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
         fetch(`${base}appearance.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))),
         fetch(`${base}meta.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
         fetchKdt('tiles/buildings/roofs.kdt').catch(() => null),
         fetch(`${base}roofs.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
         fetchKdt('tiles/buildings/types.kdt').catch(() => null),
+        fetchKdt('tiles/buildings/shopfronts.kdt').catch(() => null),
       ]);
       const osm = new Map<number, [RGB | null, RGB | null, string]>();
       for (const [k, v] of Object.entries<string>(meta.osm ?? {})) {
@@ -149,7 +158,7 @@ export function loadAppearance(): Promise<Appearance | null> {
       appearance = { codes: new Uint8Array(bin), osm, counts: meta.class_counts ?? {}, osmCount: osm.size,
         roofDefaults: meta.roof_defaults ?? {},
         heightModel: hm?.a != null ? { a: hm.a, b: hm.b, minFloors: hm.min_floors ?? 3, mpf: hm.below_m_per_floor ?? 3 } : null,
-        roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => steel(hex(c))), roofScenes: roofMeta.scenes ?? [], types,
+        roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => steel(hex(c))), roofScenes: roofMeta.scenes ?? [], types, shops,
         ground: null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);
@@ -188,7 +197,7 @@ function guess(bucket: number, floors: number): Cls {
   return 'apartment';
 }
 
-export interface Look { wall: RGB; roof: RGB; win: number; seed: number; variant: number }
+export interface Look { wall: RGB; roof: RGB; win: number; seed: number; shops: number }
 
 /** Тип забудови (TYPE): з types.kdt. */
 export const typeOf = (oid: number) => appearance?.types?.[oid] ?? 0;
@@ -277,9 +286,9 @@ export function lookFor(oid: number, floors: number): Look {
   const o = appearance?.osm.get(oid);
   if (o) {
     if (o[0]) wall = o[0];
-    if (o[1]) roof = o[1];
+    if (o[1]) roof = cls === 'religious' ? o[1] : ochre(o[1]);
   }
-  return { wall, roof, win, seed: (h >>> 16) & 255, variant: (h >>> 24) & 255 };
+  return { wall, roof, win, seed: (h >>> 16) & 255, shops: appearance?.shops?.[oid] ?? 0 };
 }
 
 const CLASS_UK: Record<Cls, string> = {
@@ -302,7 +311,7 @@ export function describeLook(oid: number, floors: number): string | null {
   const o = appearance.osm.get(oid);
   const roof = o?.[1] ? 'колір даху з OpenStreetMap' : measuredRoof(oid) ? 'колір даху зі знімків Sentinel-2' : 'колір даху типовий';
   const name = t && ![TYPE.apartment, TYPE.public, TYPE.industrial, TYPE.garage].includes(t as any) ? TYPE_UK[t] : CLASS_UK[cls];
-  return `${name}${known ? ' (призначення за ГІС Києва, тип за формою і поверховістю)' : ' (оцінка за розміром і поверховістю)'}; ${o?.[0] ? 'колір стін з OpenStreetMap' : 'фасад типовий'}, ${roof}`;
+  return `${name}${known ? ' (призначення за ГІС Києва, тип за формою і поверховістю)' : ' (оцінка за розміром і поверховістю)'}; ${o?.[0] ? 'колір стін з OpenStreetMap' : 'фасад типовий'}${appearance.shops?.[oid] ? ', вітрини там, де на картах є заклади' : ''}, ${roof}`;
 }
 
 const ROOF_UK: Record<string, string> = {
