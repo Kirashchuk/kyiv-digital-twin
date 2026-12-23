@@ -1,5 +1,6 @@
 // Спільний стан застосунку з простою підпискою на зміни.
 import type { Catalog, LayerResult, User } from './api';
+import { quality } from './quality';
 
 type Listener = () => void;
 
@@ -11,7 +12,7 @@ export const state = {
   enabled: new Set<string>(['buildings', 'proposals']),
   results: new Map<string, LayerResult>(),
   sunMinutes: 10 * 60 + 30,
-  shadows: localStorage.getItem('kdt.shadows') !== 'off', // тіні від будівель (вимикаються самі на повільних відеокартах, deck.ts)
+  shadows: localStorage.getItem('kdt.shadows') ? localStorage.getItem('kdt.shadows') !== 'off' : quality().shadows, // вибір людини, інакше — за рівнем графіки
   terrain: false,
   floodLevel: null as number | null,        // абсолютна позначка води, м
   /** Аналіз на карті: колір кожної будівлі за objectid (доступність, тип забудови, планувальник). null — звичайний вигляд. */
@@ -19,8 +20,8 @@ export const state = {
     rows?: [string, string][]; points?: { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number } },
   buildingsMeta: null as any,               // паспорт знімка будівель: дата, висоти, гістограми покриття
   /** Лінії й точки аналізу поверх карти: від будинку до найближчих послуг, місця з планувальника. */
-  overlay: null as null | { key: string; lines: { a: number[]; b: number[]; color: number[] }[]; 
-    points: { p: number[]; color: number[]; r: number; label: string; big?: boolean }[]; rings?: { p: number[]; r: number; color: number[] }[] },
+  overlay: null as null | { key: string; lines: { path: number[][]; color: number[]; thin?: boolean }[]; 
+    points: { p: number[]; color: number[]; r: number; label: string; big?: boolean }[] },
   realistic: true,                          // реалістичний вигляд: кольори фасадів і дахів, вікна, дерева, денна підкладка
   routeMode: 'all' as string,               // шар маршрутів: усі види або один (tram, trolleybus, bus, minibus, rail)
   routeSel: null as string | null,          // виділений маршрут: «вид:номер», напр. «trolleybus:16»

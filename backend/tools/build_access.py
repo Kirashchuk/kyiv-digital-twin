@@ -4,24 +4,27 @@
 
 * **Мешканці** — дазиметрична оцінка: населення району (ГІС Києва) розподілено між житловими будівлями району
   пропорційно загальній площі (площа сліду × поверхи × вага класу). Це не облік, а оцінка; сума по району точна.
-* **Відстані** — по прямій від центру будівлі до найближчого об'єкта кожної з 13 послуг (tools/services.py),
-  крок 10 м; до парків і лісів — до межі полігона.
+* **Відстані** — пішки від центру будівлі до найближчого об'єкта кожної з 13 послуг (tools/services.py) дорогами,
+  стежками й дворами (tools/walk.py), крок 10 м; до парків і лісів — до найближчого входу в полігон.
 * **Зелень** — частка пікселів Sentinel-2 з деревами й травою в радіусі 300 м (tools/build_satellite.py).
 * **Тип забудови** — садиба, хрущовка, панельна дев'ятиповерхівка тощо: оцінка за класом ГІС, поверховістю, формою
   й розміром контуру (правила в `typology`). Рік побудови у відкритих даних ГІС відсутній, тому це саме оцінка.
 
 Пише у frontend/public/access/:
-  base.kdt      — стовпці на objectid: x, y (uint16, частки меж Києва), мешканці (uint16), район (біт 128 — від 6 поверхів),
-                  тип, зелень (uint8);
+  base.kdt      — стовпці на objectid: x, y (uint16, частки меж Києва), мешканці (uint16), район (біт 128 — від 6 поверхів,
+                  біт 64 — від 3), тип, зелень (uint8);
   (tiles/buildings/types.kdt — тип забудови окремо: його беруть фасади 3D-моделі)
   <послуга>.kdt — uint8 на objectid: відстань / 10 м (255 — 2,55 км і далі);
   needs.kdt     — скільки з 13 послуг у межах норми + 1 (0 — нежитлова);
-  managers.json — хто обслуговує будинок: керуюча компанія чи ОСББ (лише назви юридичних осіб);
+  homes/<x>_<y>.kdt — усе для паспорта будинку в клітинці HOME_CELL_M: відстані, назви й координати найближчих об'єктів,
+                  мешканці, хто обслуговує (лише назви юридичних осіб). Паспорт вантажить одну клітинку (десятки КБ),
+                  а не файли на все місто. cells.kdt — номер клітинки кожного objectid (1 + позиція в city.json home_cells);
+  walk.kdt      — пішохідна мережа для планувальника й маршрутів (tools/walk.py);
   city.json     — послуги з нормами, показники районів, розподіл відстаней, типологія, поверховість, тривоги;
   services.json — координати й назви об'єктів послуг.
 Файли .kdt стиснуто gzip (GitHub Pages не стискає невідомі типи), браузер розпаковує сам.
 
-Запуск: .venv/bin/python -m tools.build_access   (≈1 хв; потрібні buildings_raw.jsonl, тайли будівель і build_satellite)
+Запуск: .venv/bin/python -m tools.build_access   (≈4 хв, з них 2 — зрізи дворами в пішохідній мережі; потрібні buildings_raw.jsonl, тайли будівель і build_satellite)
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ import gzip
 import io
 import json
 import math
+import shutil
 import sys
 import time
 from collections import Counter, defaultdict
@@ -43,12 +47,15 @@ from shapely.geometry import shape
 from app.config import settings
 from tools.build_buildings import PMTILES, RAW
 from tools.build_buildings import OUT as TILES_OUT
-from tools.services import (GREEN_MIN_HA, IDS, MULTI_STOREY, SERVICES, SNAPSHOT_OF, PUBLIC, UA, green_polygons, osm_points,
+from tools import walk
+from tools.services import (GREEN_MIN_HA, IDS, LOW_RISE, MULTI_STOREY, SERVICES, SNAPSHOT_OF, PUBLIC, UA, green_polygons, osm_points,
                             recycling_points, shelter_registry, snapshot_points)
 
 OUT = PUBLIC / "access"
 STEP_M = 10
-KX, KY = math.cos(math.radians(50.45)) * 111_320.0, 110_540.0
+HOME_CELL_M = 1000
+NONE = 65535
+KX, KY = walk.KX, walk.KY
 ALERTS = ("https://data.kyivcity.gov.ua/dataset/bb0f27d3-00e2-414a-9d6e-a8b6633f8a2a/resource/"
           "5e4fb8a8-f0c8-4a12-885f-192d1f0dba75/download/airalerts.json")
 # У шарі районів ГІС немає населення Святошинського району; значення — наявне населення на 01.12.2021 з прес-бюлетеня
@@ -260,6 +267,44 @@ def write_kdt(name: str, *cols: np.ndarray, folder=OUT) -> int:
     return len(data)
 
 
+def homes(oids, px, py, fx, fy, level, typ, green, res, needs, d10, straight, who, places, mgr) -> tuple[np.ndarray, list[str], list[float]]:
+    """Паспортні клітинки: gzip(uint32 довжина заголовка, JSON-заголовок, стовпці). Номер об'єкта в стовпці послуги —
+    позиція у списку цієї послуги в заголовку клітинки [довгота, широта, назва]; NONE — далі за 2,5 км."""
+    folder = OUT / "homes"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()
+    cell = np.floor(px / HOME_CELL_M).astype(int) * 1000 + np.floor(py / HOME_CELL_M).astype(int)
+    kb = []
+    cells, index = np.unique(cell, return_inverse=True)
+    keys = [f"{c // 1000}_{c % 1000}" for c in cells]
+    for key, c in zip(keys, cells):
+        m = np.nonzero(cell == c)[0]
+        m = m[np.argsort(oids[m])]
+        head, local = {"n": len(m), "places": {}}, []
+        for sid in IDS:
+            w_ = who[sid][m]
+            u, inv = np.unique(w_[w_ >= 0], return_inverse=True)
+            x_, y_, names_ = places[sid]
+            head["places"][sid] = [[round(float(x_[k]), 5), round(float(y_[k]), 5), names_[k]] for k in u]
+            col = np.full(len(m), NONE, "<u2")
+            col[w_ >= 0] = inv
+            local.append(col)
+        names = [mgr.get(int(oids[i])) for i in m]
+        uniq = sorted({v for v in names if v})
+        head["managers"] = uniq
+        mcol = np.array([uniq.index(v) if v else NONE for v in names], "<u2")
+        h = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        h += b" " * (-(len(h) + 4) % 4)                                  # стовпці починаються з межі 4 байтів
+        o = oids[m]
+        body = [np.array([len(h)], "<u4").tobytes(), h, o.astype("<u4").tobytes()]
+        body += [a.astype("<u2").tobytes() for a in (fx[o], fy[o], np.minimum(res[m], 65535), mcol, *local)]
+        body += [a[m].astype(np.uint8).tobytes() for a in (level, typ, green, needs, *(d10[s] for s in IDS), *(straight[s] for s in IDS))]
+        data = gzip.compress(b"".join(body), compresslevel=9, mtime=0)
+        (folder / f"{key}.kdt").write_bytes(data)
+        kb.append(len(data) / 1024)
+    return index, keys, kb
+
+
 def main() -> None:
     t = time.time()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -303,16 +348,41 @@ def main() -> None:
     pts["recycling"] = recycling_points()
     green = green_polygons()
     pts["park"] = [(g.representative_point().x, g.representative_point().y, nm.strip('"')) for g, nm in green]
-    q = shapely.points(lon * KX, lat * KY)
-    d10 = {}
+    wb, sb, eb, nb = settings.kyiv_bbox
+    area_ = shapely.buffer(shapely.union_all([d["geom"] for d in ds.values()]), 0.015)
+    net, info = walk.build(area_, refresh="--refresh" in sys.argv)
+    print(f"Пішохідна мережа: {info}; {walk.write(net, OUT / 'walk.kdt') // 1024} КБ")
+    px, py = (lon - wb) * KX, (lat - sb) * KY
+    q = shapely.points(px, py)
+    d10, straight, who, places = {}, {}, {}, {}
     for s in SERVICES:
         sid = s["id"]
-        target = (shapely.transform(np.array([g for g, _ in green], dtype=object), lambda c: c * [KX, KY]) if sid == "park"
-                  else shapely.points([x * KX for x, *_ in pts[sid]], [y * KY for _, y, *_ in pts[sid]]))
-        ix, dd = shapely.STRtree(target).query_nearest(q, return_distance=True, all_matches=False)
-        m = np.full(len(oids), 9e9)
-        m[ix[0]] = dd
-        d10[sid] = np.minimum(np.round(m / STEP_M), 255).astype(np.uint8)
+        if sid == "park":                  # входи: усі вузли мережі всередині полігона; парк без стежок — його найближчий край
+            polys = shapely.transform(np.array([g for g, _ in green], dtype=object), lambda c: (c - [wb, sb]) * [KX, KY])
+            own, inside = shapely.STRtree(shapely.points(net.x, net.y)).query(shapely.buffer(polys, 8), predicate="contains")
+            rest = np.setdiff1d(np.arange(len(polys)), own)
+            edge_pts = shapely.get_coordinates(shapely.get_point(shapely.get_exterior_ring(shapely.get_geometry(polys[rest], 0)), 0))
+            sx, sy = np.r_[net.x[inside], edge_pts[:, 0]], np.r_[net.y[inside], edge_pts[:, 1]]
+            owner = np.r_[own, rest]
+            tree = shapely.STRtree(polys)
+        else:
+            p_ = np.array([(a_, b_) for a_, b_, _ in pts[sid]])
+            sx, sy, owner = (p_[:, 0] - wb) * KX, (p_[:, 1] - sb) * KY, np.arange(len(p_))
+            tree = shapely.STRtree(shapely.points(sx, sy))
+        d, w_ = net.nearest(sx, sy, px, py)
+        ix, dd = tree.query_nearest(q, return_distance=True, all_matches=False)
+        st = np.full(len(oids), 9e9)
+        st[ix[0]] = dd
+        direct = st <= walk.DIRECT_M
+        d = np.where(direct, st, np.maximum(d, st))
+        if sid != "park":
+            near_ix = np.zeros(len(oids), int)
+            near_ix[ix[0]] = ix[1]
+            w_ = np.where(direct, near_ix, w_)
+        d10[sid] = np.minimum(np.round(np.minimum(d, 1e6) / STEP_M), 255).astype(np.uint8)
+        straight[sid] = np.minimum(np.round(np.minimum(st, 1e6) / STEP_M), 255).astype(np.uint8)
+        who[sid] = np.where(d < walk.MAX_M, w_, -1)
+        places[sid] = (sx / KX + wb, sy / KY + sb, [pts[sid][k][2] for k in owner])
 
     # --- зелень у радіусі 300 м (сітка Sentinel-2, 10 м)
     from pyproj import Transformer
@@ -330,39 +400,40 @@ def main() -> None:
         a = np.zeros(n, dtype)
         a[oids] = v
         return a
-    wb, sb, eb, nb = settings.kyiv_bbox
     fx = full(np.clip(np.round((lon - wb) / (eb - wb) * 65535), 0, 65535), "<u2")
     fy = full(np.clip(np.round((lat - sb) / (nb - sb) * 65535), 0, 65535), "<u2")
-    sizes = {"base": write_kdt("base", fx, fy, full(np.minimum(res, 65535), "<u2"), full(dist | (floors >= MULTI_STOREY) * 128, np.uint8),
+    level = (dist | (floors >= MULTI_STOREY) * 128 | (floors >= LOW_RISE) * 64).astype(np.uint8)
+    sizes = {"base": write_kdt("base", fx, fy, full(np.minimum(res, 65535), "<u2"), full(level, np.uint8),
                                full(typ, np.uint8), full(gshare, np.uint8))}
     sizes["types"] = write_kdt("types", full(typ, np.uint8), folder=TILES_OUT)
     for sid in IDS:
         sizes[sid] = write_kdt(sid, full(d10[sid], np.uint8))
 
     # --- зведення
-    hi = floors >= MULTI_STOREY
+    near_m = {s["id"]: np.where(floors >= s["tall_from"], s["near"][1], s["near"][0]) for s in SERVICES}
     qs = [i / 20 for i in range(21)]
     services = []
     for s in SERVICES:
         v = d10[s["id"]].astype(int) * STEP_M
-        near = np.where(hi, s["near"][1], s["near"][0])
-        ok = v <= near
+        ok = v <= near_m[s["id"]]
+        ok_straight = straight[s["id"]].astype(int) * STEP_M <= near_m[s["id"]]
         by = {}
         for i, k in enumerate(names, 1):
             m = dist == i
             by[k] = {"within": round(float(res[m & ok].sum() / max(res[m].sum(), 1)), 4),
                      "median_m": weighted_quantiles(v[m], res[m], [0.5])[0]}
         services.append({**s, "count": len(pts[s["id"]]), "within": round(float(res[ok].sum() / res.sum()), 4),
+                         "within_straight": round(float(res[ok_straight].sum() / res.sum()), 4),
                          "beyond_residents": int(res[~ok].sum()), "quantiles_m": weighted_quantiles(v, res, qs), "districts": by})
-        print(f"  {s['title']}: {len(pts[s['id']])} об'єктів; у межах норми {services[-1]['within']:.0%} мешканців")
-    met = sum((d10[s["id"]].astype(int) * STEP_M <= np.where(hi, s["near"][1], s["near"][0])).astype(int) for s in SERVICES)
+        print(f"  {s['title']}: {len(pts[s['id']])} об'єктів; у межах норми пішки {services[-1]['within']:.1%}, по прямій {services[-1]['within_straight']:.1%} мешканців")
+    met = sum((d10[s["id"]].astype(int) * STEP_M <= near_m[s["id"]]).astype(int) for s in SERVICES)
     sizes["needs"] = write_kdt("needs", full(np.where(res > 0, met + 1, 0), np.uint8))   # 0 — нежитлова, інакше потреб у межах норми + 1
     typ_counts = [[int((typ == i).sum()), int(res[typ == i].sum())] for i in range(len(TYPES))]
     fb = [1, 2, 3, 5, 6, 9, 10, 16, 17, 25, 26, 60]
     city = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "population": int(res.sum()), "population_note": POP_NOTE, "buildings": int(len(oids)), "residential_buildings": int((res > 0).sum()),
-        "bbox": list(settings.kyiv_bbox), "objectids": n, "step_m": STEP_M, "multi_storey_from": MULTI_STOREY,
+        "bbox": list(settings.kyiv_bbox), "objectids": n, "step_m": STEP_M, "home_cell_m": HOME_CELL_M, "walk": info,
         "types": TYPES, "type_counts": typ_counts, "services": services,
         "needs_met": {"histogram": [int(res[met == k].sum()) for k in range(len(SERVICES) + 1)], "median": weighted_quantiles(met, res, [0.5])[0]},
         "green_quantiles": weighted_quantiles(gshare, res, qs), "park_min_ha": GREEN_MIN_HA,
@@ -378,7 +449,6 @@ def main() -> None:
         "shelters": shelter_registry(), "alerts": alert_stats(),
         "sources": ["ГІС Києва", "Портал даних Києва", "© учасники OpenStreetMap (ODbL)", "contains modified Copernicus Sentinel data 2026"],
     }
-    (OUT / "city.json").write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     sj = {}
     for sid in IDS:
         v = sorted(pts[sid], key=lambda a: (round(a[0], 3), a[1]))
@@ -387,11 +457,11 @@ def main() -> None:
         sj[sid] = {"x": np.diff([round(a[0] * 1e5) for a in v], prepend=0).tolist(), "y": np.diff([round(a[1] * 1e5) for a in v], prepend=0).tolist(),
                    "names": names_, "n": [ix[a[2]] for a in v]}
     (OUT / "services.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    mg = dict(sorted(managers(geoms, oids).items()))
-    mn = sorted(set(mg.values()))
-    mix = {k: i for i, k in enumerate(mn)}
-    (OUT / "managers.json").write_text(json.dumps({"names": mn, "oid": np.diff(list(mg), prepend=0).tolist(), "n": [mix[v] for v in mg.values()]},
-                                                  ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    needs = np.where(res > 0, met + 1, 0)
+    cell, city["home_cells"], kb = homes(oids, px, py, fx, fy, level, typ, gshare, res, needs, d10, straight, who, places, managers(geoms, oids))
+    sizes["cells"] = write_kdt("cells", full(cell + 1, "<u2"))
+    print(f"Паспорти: {len(kb)} клітинок, у середньому {np.mean(kb):.0f} КБ, найбільша {max(kb):.0f} КБ")
+    (OUT / "city.json").write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print("КБ:", {k: round(v / 1024) for k, v in sizes.items()}, "city", (OUT / "city.json").stat().st_size // 1024,
           "services", (OUT / "services.json").stat().st_size // 1024)
     print("Типи:", {TYPES[i]: c for i, c in enumerate(typ_counts)})

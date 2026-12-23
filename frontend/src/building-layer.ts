@@ -88,7 +88,8 @@ float bld_box(float x, float y, float hw, float y0, float y1, float dx, float dy
 vec3 bld_roof(vec3 lit) {
   float px = max(fwidth(vWall.x), fwidth(vWall.y));
   float n = bld_noise(vWall.xy * 0.13 + vStyle.y * 50.0) * 0.6 + bld_noise(vWall.xy * 0.55) * 0.4;
-  vec3 c = lit * mix(1.0, 0.86 + 0.28 * n, clamp(1.6 - px * 0.5, 0.0, 1.0));
+  // плями ледь помітні: сильніші на середньому масштабі здавалися дірками, крізь які видно сусідні будинки
+  vec3 c = lit * mix(1.0, 0.92 + 0.16 * n, clamp(1.6 - px * 0.5, 0.0, 1.0));
   if (dot(vWall.zw, vWall.zw) > 0.5) {
     float along = dot(vWall.xy, vec2(-vWall.w, vWall.z));
     float seam = abs(fract(along / 0.62) - 0.5) * 0.62;
@@ -140,6 +141,15 @@ vec3 bld_facade(vec3 lit) {
   float detail = clamp((min(period / du, fH / dv) - 2.2) / 2.6, 0.0, 1.0);
   float fine = clamp((0.55 / max(du, dv) - 1.0), 0.0, 1.0);  // рами, шви, поручні — лише зблизька
 
+  // На віддалі (вікно менше кількох пікселів) — середній колір фасаду з вікнами, без муару
+  vec3 sky = vec3(0.52, 0.60, 0.68);
+  float cover = (winW / period) * (winH / fH) * (section > 0.0 ? 1.12 : 1.0);
+  if (style == 6.0) cover /= nRows;
+  vec3 avgDay = mix(glass, sky, 0.14) * (0.5 + 0.5 * shade);
+  vec3 avgWin = mix(avgDay, mix(avgDay * 0.2, vec3(1.0, 0.78, 0.48) * 0.8, litShare), building.night);
+  vec3 average = mix(wall, avgWin, cover * 0.92);
+  if (detail < 0.01) return average * ao;                    // вікон не видно: решту не рахуємо
+
   // роль колони в секції: під'їзд (сходова клітка) чи балкони
   float inSec = section > 0.0 ? mod(col, section) : -1.0;
   float stair = section > 0.0 && nCols >= section * 0.7 && inSec == floor(section * 0.5) ? 1.0 : 0.0;
@@ -159,7 +169,6 @@ vec3 bld_facade(vec3 lit) {
   float r2 = bld_hash(vec2(row * 1.7 + seed * 13.0, col * 2.3 + 0.5));
 
   // День: згори вікна відбивають землю й сусідні стіни, тож скло темне; частина вікон світліша — штори, жалюзі
-  vec3 sky = vec3(0.52, 0.60, 0.68);
   vec3 dayGlass = mix(glass, sky, 0.06 + 0.22 * r2 * r2) * (0.5 + 0.5 * shade);
   dayGlass = mix(dayGlass, vec3(0.62, 0.60, 0.55) * (0.4 + 0.5 * shade), step(0.78, r) * 0.55);
   vec3 lamp = mix(mix(vec3(1.0, 0.72, 0.40), vec3(1.0, 0.87, 0.62), r2), vec3(0.78, 0.86, 1.0), step(0.88, r2)) * (0.62 + 0.3 * r2);
@@ -223,12 +232,7 @@ vec3 bld_facade(vec3 lit) {
     c *= 1.0 - 0.07 * slab * (1.0 - mask) * detail;
   }
 
-  // На віддалі (вікно менше кількох пікселів) — середній колір фасаду з вікнами, без муару
-  float cover = (winW / period) * (winH / fH) * (section > 0.0 ? 1.12 : 1.0);
-  if (style == 6.0) cover /= nRows;
-  vec3 avgDay = mix(glass, sky, 0.14) * (0.5 + 0.5 * shade);
-  vec3 avgWin = mix(avgDay, mix(avgDay * 0.2, vec3(1.0, 0.78, 0.48) * 0.8, litShare), building.night);
-  c = mix(mix(wall, avgWin, cover * 0.92), c, detail);
+  c = mix(average, c, detail);
 
   float top = H - v;
   if (style == 3.0 || style == 11.0) {                       // карниз: тінь під ним і світла смуга
@@ -264,6 +268,8 @@ export class BuildingLayer extends Base {
     ...(SolidPolygonLayer as any).defaultProps,
     realism: 1,
     night: 0,
+    outline: { type: 'object', value: null },                  // скільки вершин і індексів у слідів будівель (далі — дахи)
+    roofShadows: true,                                         // схили й надбудови дахів теж відкидають тінь
     haze: { type: 'array', value: [0.86, 0.9, 0.94, 0.6] },   // колір серпанку біля обрію (0…1) і його сила
     getRoofColor: { type: 'accessor', value: [96, 98, 102, 255] },
     getBuildingStyle: { type: 'accessor', value: [0, 0, 0, 0] },
@@ -295,10 +301,20 @@ export class BuildingLayer extends Base {
   }
 
   draw(opts: any) {
-    const { realism, night, haze } = this.props as any;
-    for (const m of this.state.models ?? []) {
-      m.shaderInputs.setProps({ building: { realism, night, hazeR: haze[0], hazeG: haze[1], hazeB: haze[2], haze: haze[3] } });
+    const { night, haze } = this.props as any;
+    // у проході карти тіней потрібна лише глибина: фасад там рахувався даремно на кожен піксель
+    const inShadowMap = !!opts.shaderModuleProps?.shadow?.drawToShadowMap;
+    const realism = inShadowMap ? 0 : (this.props as any).realism;
+    const { sideModel, topModel, polygonTesselator: pt } = this.state;
+    const { outline, roofShadows } = this.props as any;
+    // Стіни — лише для вершин сліду. Вершини дахів ідуть у тих самих масивах після них і стін не мають, але
+    // SolidPolygonLayer проганяв відеокартою і їх: у центрі це 5 вершин із 6.
+    sideModel.setInstanceCount(outline ? outline.vertices : pt.instanceCount - 1);
+    topModel.setVertexCount(inShadowMap && !roofShadows && outline ? outline.indices : pt.vertexCount);
+    for (const m of [sideModel, topModel]) {
+      m.shaderInputs.setProps({ building: { realism, night, hazeR: haze[0], hazeG: haze[1], hazeB: haze[2], haze: haze[3] },
+        solidPolygon: { extruded: true, elevationScale: (this.props as any).elevationScale, isWireframe: false } });
+      m.draw(this.context.renderPass);
     }
-    super.draw(opts);
   }
 }

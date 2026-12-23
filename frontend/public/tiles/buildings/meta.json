@@ -1,8 +1,8 @@
 {
  "layer": "buildings",
- "snapshot_at": "2026-12-20T15:21:46+00:00",
+ "snapshot_at": "2026-12-22T11:13:05+00:00",
  "count": 211403,
- "generated_at": "2026-12-21T03:37:52+00:00",
+ "generated_at": "2026-12-23T00:27:01+00:00",
  "archive": "buildings.pmtiles",
  "archive_mb": 15.1,
  "tiles": 471,
@@ -70,7 +70,7 @@
   "14": {
    "tiles": 756,
    "non_empty": 318,
-   "features": 213019,
+   "features": 213018,
    "total_kb": 11384,
    "max_tile_kb": 200,
    "mean_tile_kb": 35.8
@@ -78,12 +78,12 @@
  },
  "heights": {
   "sources": {
-   "ГІС Києва": 85206,
+   "ГІС Києва": 85198,
    "OpenStreetMap": 17843,
-   "оцінка за сусідніми будинками": 108354
+   "оцінка за сусідніми будинками": 108362
   },
   "osm_source": "Overture Maps",
-  "gis_floors_missing": 118486,
+  "gis_floors_missing": 118494,
   "osm_buildings_with_tags": 46195,
   "osm_matched": 34330,
   "osm_measured_heights": 309,
@@ -92,18 +92,18 @@
   "gis_1_floor_large_reestimated": 5194,
   "estimate_check": {
    "sample": 20000,
-   "mae_floors": 1.54,
-   "within_1_floor": 0.729,
-   "within_2_floors": 0.827,
-   "mae_if_all_1_floor": 3.05,
-   "mae_floors_neighbours_only": 1.74
+   "mae_floors": 1.55,
+   "within_1_floor": 0.726,
+   "within_2_floors": 0.826,
+   "mae_if_all_1_floor": 3.08,
+   "mae_floors_neighbours_only": 1.75
   },
   "gba": {
    "source": "GlobalBuildingAtlas LoD1 (Zhu et al., TUM, 2025; CC BY-NC 4.0), Source Cooperative",
    "matched_buildings": 84740,
-   "used_for_estimates": 10241,
-   "mae_floors_from_300m2_neighbours_only": 2.74,
-   "mae_floors_from_300m2_with_gba": 2.37
+   "used_for_estimates": 10242,
+   "mae_floors_from_300m2_neighbours_only": 2.81,
+   "mae_floors_from_300m2_with_gba": 2.43
   },
   "model": {
    "a": 1.53,
@@ -133,15 +133,15 @@
  "parts": {
   "parts_total": 3758,
   "parts_matched": 2638,
-  "parts_used": 2267,
+  "parts_used": 2266,
   "buildings_replaced_by_parts": 617,
-  "buildings_with_protruding_parts": 159,
+  "buildings_with_protruding_parts": 158,
   "rules": "частина ≥60 % у контурі ГІС; заміна, якщо частини вкривають ≥75 % контуру; інакше — лише частини, вищі за будівлю; поверх частини — 3.0 м",
   "source": "Overture Maps"
  },
  "coverage": {
   "shelters": 4775,
-  "shelters_at": "2026-12-21T03:35:57+00:00",
+  "shelters_at": "2026-12-23T00:24:36+00:00",
   "source": "ГІС Києва, KYIV_API/stiykist/FeatureServer/0",
   "min_area_m2": 100.0,
   "radii_m": [

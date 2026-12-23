@@ -1,11 +1,10 @@
 // «Мій будинок»: паспорт одного будинку — що з 13 послуг є поруч, чого бракує, з чим порівняти, хто обслуговує.
 // Відповідь на питання «чого бракує саме мені» і вхід до планувальника: «де це виправити».
 import {
-  addressOf, buildingAt, districtNames, districtOf, fmtM, isTall, latOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, lonOf, managerOf,
-  nearestPoint, pct, people, radiusFor, shareCloser, walkMinutes, type Service,
+  addressOf, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadWalk, pct, people, radiusAt, shareCloser, walkMinutes, type Service,
 } from '../access';
 import { api } from '../api';
-import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadAppearance, roofShapeFor } from '../appearance';
+import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadGround, roofShapeFor } from '../appearance';
 import { BAND, hexRgb, paintNeeds, paintService } from '../paint';
 import { emit, esc, state, toast } from '../state';
 import { openTab } from './tabs';
@@ -24,7 +23,7 @@ export function renderHomeIntro() {
   root().innerHTML = `<h1>Що є поруч із вашим будинком</h1>
     <p>Введіть адресу або клацніть будинок на карті. Паспорт покаже 13 щоденних потреб: від укриття й бювету до садка, аптеки та парку. Для кожної є відстань, норма і порівняння з містом.</p>
     <button id="home-paint" class="primary">Показати, де чого бракує</button>
-    <p class="hint"><span id="home-all"></span>Відстані пораховано по прямій від центру будинку.</p>`;
+    <p class="hint"><span id="home-all"></span>Відстань — скільки йти вулицями, стежками й дворами від центру будинку.</p>`;
   document.getElementById('home-paint')!.onclick = () => void paintNeeds();
   void loadCity().then((c) => {
     const el = document.getElementById('home-all'), h = c.needs_met.histogram;
@@ -35,9 +34,9 @@ export function renderHomeIntro() {
 /** Паспорт за точкою (результат пошуку адреси). */
 export async function showAddress(lon: number, lat: number, label: string) {
   openTab('home');
-  const oid = await buildingAt(lon, lat);
-  if (oid == null) { toast('Поруч із цією адресою немає будівлі в ГІС Києва'); return; }
-  await showBuilding({ oid, lon, lat, label });
+  const h = await homeAt(lon, lat).catch(() => null);
+  if (!h) { toast('Поруч із цією адресою немає будівлі в ГІС Києва'); return; }
+  await showBuilding({ oid: h.oid, lon: h.lon, lat: h.lat, label });
 }
 
 function servicesHtml(s: Service[], rows: Map<string, Row>) {
@@ -49,12 +48,14 @@ function servicesHtml(s: Service[], rows: Map<string, Row>) {
       <span class="svc-t">${esc(x.title)}${r.name ? `<small>${esc(r.name)}</small>` : ''}</span>
       <span class="svc-d">${fmtM(r.d)}<small>≈ ${walkMinutes(r.d)} хв</small></span>
       <span class="svc-bar"><i style="width:${Math.min(100, (r.d / max) * 100)}%;background:${r.ok ? BAND.best : BAND.worst}"></i><u style="left:${(r.radius / max) * 100}%"></u></span>
-      <span class="svc-n">${x.norm ? 'норма' : 'орієнтир'} ${r.radius} м · ${r.closer >= 0.5 ? `далі, ніж у ${pct(r.closer)} киян` : `ближче, ніж у ${pct(1 - r.closer)} киян`}</span>
+      <span class="svc-n">${x.norm ? 'норма' : 'орієнтир'} ${fmtM(r.radius)}${asCrow(x, r)} · ${r.closer >= 0.5 ? `далі, ніж у ${pct(r.closer)} киян` : `ближче, ніж у ${pct(1 - r.closer)} киян`}</span>
     </button></li>`;
   }).join('')}</ul>${s.filter((x) => x.group === g && x.note).map((x) => `<p class="hint">${esc(x.note!)}</p>`).join('')}`).join('');
 }
 
-interface Row { d: number; radius: number; ok: boolean; closer: number; name: string | null; p: [number, number] | null }
+interface Row { d: number; straight: number; radius: number; ok: boolean; closer: number; name: string | null; p: [number, number] | null }
+/** Документ задає радіус і не каже, як міряти: якщо по прямій послуга ще в ньому, чесно сказати про це. */
+const asCrow = (s: Service, r: Row) => (s.radius_norm && !r.ok && r.straight <= r.radius ? `, по прямій ${fmtM(r.straight)}` : '');
 
 export async function showBuilding(ref: BuildingRef) {
   const my = ++seq;
@@ -62,28 +63,21 @@ export async function showBuilding(ref: BuildingRef) {
   openTab('home');
   if (!root().querySelector('.passport')) root().innerHTML = '<p class="hint">Збираю дані про будинок…</p>';
   try {
-    const [city, base] = await Promise.all([loadCity(), loadBase()]);
     const { oid } = ref;
-    if (!(oid > 0 && oid < base.n && base.x[oid])) throw new Error('Будівлі з таким номером немає в знімку ГІС Києва');
-    const lon = lonOf(base, city, oid), lat = latOf(base, city, oid);
-    const [dists, needs, points, manager] = await Promise.all([
-      Promise.all(city.services.map((s) => loadDistances(s.id))), loadNeeds(), loadServicePoints(), managerOf(oid), loadAppearance()]);
+    const [city, home] = await Promise.all([loadCity(), homeOf(oid, ref.lon, ref.lat)]);
     if (my !== seq) return;
-    const tall = isTall(base, oid), residents = base.residents[oid];
+    if (!home) throw new Error('Будівлі з таким номером немає в знімку ГІС Києва');
+    const { lon, lat, residents, manager, green } = home;
     const rows = new Map<string, Row>();
     city.services.forEach((s, i) => {
-      const d = dists[i][oid] * 10, radius = radiusFor(s, tall);
-      const area = s.id === 'park';                      // до парку відстань міряно до межі, а не до точки з назвою
-      const k = area ? -1 : nearestPoint(points[s.id], lon, lat);
-      const p = points[s.id];
-      rows.set(s.id, { d, radius, ok: d <= radius, closer: shareCloser(s.quantiles_m, d), name: k >= 0 ? p.name(k) || null : null, p: k >= 0 ? [p.lon[k], p.lat[k]] : null });
+      const r = home.rows[i], radius = radiusAt(s, home.level);
+      rows.set(s.id, { ...r, radius, ok: r.d <= radius, closer: shareCloser(s.quantiles_m, r.d) });
     });
     const met = [...rows.values()].filter((r) => r.ok).length;
     const lacks = city.services.filter((s) => !rows.get(s.id)!.ok);
-    const district = districtNames(city)[districtOf(base, oid) - 1];
+    const district = districtNames(city)[(home.level & 63) - 1];
     const label = ref.label ?? ([ref.props?.address ?? ref.props?.addr].filter(Boolean)[0] || 'Будівля без адреси в ГІС');
-    const type = base.type[oid] ? cap(TYPE_UK[base.type[oid]]) : '';
-    const green = base.green[oid];
+    const type = home.type ? cap(TYPE_UK[home.type]) : '';
     const greenShare = shareCloser(city.green_quantiles, green);
 
     root().innerHTML = `<div class="passport">
@@ -91,10 +85,10 @@ export async function showBuilding(ref: BuildingRef) {
       <p class="sub">${[district && `${esc(district)} район`, esc(type)].filter(Boolean).join(' · ')}</p>
       ${residents ? `<div class="score"><b>${met}</b><span>із ${city.services.length} потреб<br/>у межах норми</span>
           <div class="pips" aria-hidden="true">${city.services.map((s) => `<i class="${rows.get(s.id)!.ok ? 'on' : ''}" data-tip="${esc(s.title)}: ${fmtM(rows.get(s.id)!.d)}"></i>`).join('')}</div></div>
-        <p class="sub">${needsPhrase(needs[oid] - 1, city.needs_met.histogram)}</p>` : '<p class="hint">Будівля нежитлова за даними ГІС Києва. Відстані показано для довідки.</p>'}
+        <p class="sub">${needsPhrase(home.needs - 1, city.needs_met.histogram)}</p>` : '<p class="hint">Будівля нежитлова за даними ГІС Києва. Відстані показано для довідки.</p>'}
       ${lacks.length ? `<section class="lacks"><h2>Чого бракує</h2>${lacks.map((s) => {
         const r = rows.get(s.id)!;
-        return `<div class="lack-item"><div><b>${esc(s.title)}</b> за ${fmtM(r.d)}, ${s.norm ? 'норма' : 'орієнтир'} ${r.radius} м</div>
+        return `<div class="lack-item"><div><b>${esc(s.title)}</b> за ${fmtM(r.d)}${asCrow(s, r)}, ${s.norm ? 'норма' : 'орієнтир'} ${fmtM(r.radius)}</div>
           ${PLANNABLE(s.id) ? `<button class="link" data-plan="${s.id}">Де це виправити</button>` : ''}</div>`;
       }).join('')}</section>` : residents ? '<p class="allgood">Усі 13 потреб у межах норми.</p>' : ''}
       <div class="row"><button id="b-lines" class="ghost">Показати найближче на карті</button><button id="b-share" class="ghost">Скопіювати посилання</button></div>
@@ -132,18 +126,27 @@ async function fillAddress(oid: number, my: number) {
   if (a && my === seq) document.getElementById('bld-title')!.textContent = a;
 }
 
-/** Лінії від будинку до найближчих об'єктів: усі або лише те, чого бракує. */
-function drawLinks(lon: number, lat: number, rows: Map<string, Row>, services: Service[], only: string[] | null) {
+/** Лінії від будинку до найближчих об'єктів: усі або лише те, чого бракує. way — справжній шлях замість прямої. */
+function drawLinks(lon: number, lat: number, rows: Map<string, Row>, services: Service[], only: string[] | null, way?: (p: [number, number]) => [number, number][]) {
   const lines: any[] = [], points: any[] = [{ p: [lon, lat], color: [29, 92, 75], r: 8, label: '' }];
   for (const s of services) {
     const r = rows.get(s.id)!;
     if (!r.p || (only && !only.includes(s.id)) || r.d >= 2550) continue;
     const color = hexRgb(r.ok ? BAND.best : BAND.worst);
-    lines.push({ a: [lon, lat], b: r.p, color });
+    lines.push({ path: way ? way(r.p) : [[lon, lat], r.p], color });
     points.push({ p: r.p, color, r: 5, label: `${s.title}, ${fmtM(r.d)}` });
   }
-  state.overlay = { key: `home:${lon}:${lat}:${only?.join() ?? 'all'}`, lines, points };
+  state.overlay = { key: `home:${lon}:${lat}:${only?.join() ?? 'all'}:${way ? 'way' : ''}`, lines, points };
   emit();
+}
+
+/** Справжні шляхи мережею замість прямих ліній. */
+async function wayFrom(lon: number, lat: number) {
+  const [c, net] = await Promise.all([loadCity(), loadWalk()]);
+  const X = (p: number) => (p - c.bbox[0]) * KX, Y = (p: number) => (p - c.bbox[1]) * KY;
+  const s = net.snap(X(lon), Y(lat));
+  net.explore(s, 3000);
+  return (p: [number, number]) => net.path(s, net.snap(X(p[0]), Y(p[1]))).map(([x, y]) => [c.bbox[0] + x / KX, c.bbox[1] + y / KY] as [number, number]);
 }
 
 function bind(ref: BuildingRef, lon: number, lat: number, rows: Map<string, Row>, services: Service[], label: string, lacks: Service[], met: number) {
@@ -152,7 +155,10 @@ function bind(ref: BuildingRef, lon: number, lat: number, rows: Map<string, Row>
     window.dispatchEvent(new CustomEvent('kdt:plan', { detail: { service: b.dataset.plan, lon, lat } }))));
   root().querySelectorAll<HTMLElement>('[data-svc]').forEach((b) => b.addEventListener('click', () => void paintService(b.dataset.svc!)));
   $('b-lines').onclick = () => {
+    const my = seq;
     drawLinks(lon, lat, rows, services, null);
+    void wayFrom(lon, lat).then((way) => { if (my === seq && state.overlay?.key.startsWith('home:')) drawLinks(lon, lat, rows, services, null, way); })
+      .catch(() => { /* без мережі лишаються прямі лінії */ });
     window.dispatchEvent(new CustomEvent('kdt:view', { detail: { lon, lat, zoom: 14.9, pitch: 35 } }));
   };
   $('b-share').onclick = async () => {
@@ -160,14 +166,14 @@ function bind(ref: BuildingRef, lon: number, lat: number, rows: Map<string, Row>
   };
   $('b-propose').onclick = () => window.dispatchEvent(new CustomEvent('kdt:propose', { detail: {
     lon, lat, about: label,
-    body: residentsText(label, met, services.length, lacks.map((s) => `${s.title.toLowerCase()}: ${fmtM(rows.get(s.id)!.d)} за ${s.norm ? 'норми' : 'орієнтира'} ${rows.get(s.id)!.radius} м`)),
+    body: residentsText(label, met, services.length, lacks.map((s) => `${s.title.toLowerCase()}: ${fmtM(rows.get(s.id)!.d)}${asCrow(s, rows.get(s.id)!)} за ${s.norm ? 'норми' : 'орієнтира'} ${fmtM(rows.get(s.id)!.radius)}`)),
   } }));
   const more = $('b-more') as HTMLDetailsElement;
   more.addEventListener('toggle', () => { if (more.open && !more.dataset.ready) { more.dataset.ready = '1'; void details(ref); } });
 }
 
 const residentsText = (label: string, met: number, all: number, lacks: string[]) => (lacks.length
-  ? `За адресою ${label} у межах норми ${met} із ${all} щоденних потреб. Поза нормою: ${lacks.join('; ')}. Відстані по прямій, дані платформи «Двійник Києва».` : '');
+  ? `За адресою ${label} у межах норми ${met} із ${all} щоденних потреб. Поза нормою: ${lacks.join('; ')}. Відстані пішки вулицями й дворами, дані платформи «Двійник Києва».` : '');
 
 const GIS_ATTR: Record<string, string> = { floors: 'Поверховість', buildst: 'Стан (код ГІС)', buildmater: 'Матеріал (код ГІС)', buildchar: 'Характеристика', groupname: 'Група об’єктів' };
 const SRC: Record<string, string> = { gis: 'поверховість з ГІС Києва', osm: 'поверховість з OpenStreetMap', est: 'оцінка: у ГІС і OSM поверховості немає' };
@@ -176,6 +182,7 @@ async function details(ref: BuildingRef) {
   const box = document.getElementById('b-details')!;
   let p: any = ref.props ?? {}, geom: any = null;
   try { const r = await api.objectById('buildings', ref.oid); if (r.feature) { p = { ...r.feature.properties, ...ref.props }; geom = r.feature.geometry; } } catch { /* ГІС не відповіла */ }
+  await loadGround();
   const fl = Number(p.floors) || 1;
   const h = Math.round(heightFor(fl, ref.props?.h || 0) * 10) / 10;
   const gr = groundFor(ref.oid);

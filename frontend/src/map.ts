@@ -6,6 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
 maplibregl.setWorkerUrl(workerUrl);
+import { pixelRatio, quality } from './quality';
 import { state, terrainExaggeration } from './state';
 import { applyLook, buildStyle } from './basemap';
 import { daylight, sunTimestamp } from './sun';
@@ -49,6 +50,7 @@ export async function createMap(): Promise<maplibregl.Map> {
     pitch: 57,
     bearing: -20,
     maxPitch: 80,
+    pixelRatio: pixelRatio(quality().mapDpr),
     hash: true,
     attributionControl: { compact: true },
   });
@@ -78,7 +80,8 @@ export function setTerrain(map: maplibregl.Map, on: boolean) {
   else if (!on && cur) map.setTerrain(null);
   if (on && !map.getLayer('hillshade')) {
     map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'dem',
-      paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#020617' } }, map.getLayer('path') ? 'path' : undefined);
+      // слабко й сірим: крок рельєфу 30 м, і сильніша відмивка малює на берегах темні сходинки
+      paint: { 'hillshade-exaggeration': 0.16, 'hillshade-shadow-color': '#64748b' } }, map.getLayer('path') ? 'path' : undefined);
   } else if (!on && map.getLayer('hillshade')) {
     map.removeLayer('hillshade');
   }

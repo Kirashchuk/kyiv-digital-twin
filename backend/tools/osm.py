@@ -112,8 +112,8 @@ def overture_release(fs) -> str:
     return rels[-1]
 
 
-def read_overture(kind: str, columns: list[str]):
-    """Таблиця Overture (buildings/building або building_part) у межах Києва за статистикою bbox груп рядків."""
+def read_overture(kind: str, columns: list[str], theme: str = "buildings"):
+    """Таблиця Overture (напр. buildings/building_part чи transportation/segment) у межах Києва за статистикою bbox груп рядків."""
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
     import pyarrow.fs as pafs
@@ -123,7 +123,7 @@ def read_overture(kind: str, columns: list[str]):
     w, s, e, n = settings.kyiv_bbox
     f = lambda k: pc.field(("bbox", k))  # noqa: E731
     flt = (f("xmin") < e) & (f("xmax") > w) & (f("ymin") < n) & (f("ymax") > s)
-    d = ds.dataset(f"{rel}/theme=buildings/type={kind}", filesystem=fs, format="parquet")
+    d = ds.dataset(f"{rel}/theme={theme}/type={kind}", filesystem=fs, format="parquet")
     t = time.time()
     tab = d.to_table(columns=columns, filter=flt)
     print(f"Overture {rel.rsplit('/', 1)[-1]} {kind}: {tab.num_rows} записів у межах Києва за {time.time() - t:.0f} с")
