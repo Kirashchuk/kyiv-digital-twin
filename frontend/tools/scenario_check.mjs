@@ -139,8 +139,9 @@ if (part('game')) {
   }
   check('гра: новий об\'єкт на карті', await page.evaluate(() => window.__game.game.projects.length) === 2, await hud());
   await page.click('#rail [data-tab=home]');
-  await page.waitForTimeout(500);
-  check('поза грою місто справжнє', await page.evaluate(() => !document.body.classList.contains('gaming') && !window.__kdt.deck.overlay._deck.layerManager.getLayers().some((l) => /-game|^game-/.test(l.id))));
+  // шари гри зникають із наступним кадром, а програмне малювання витрачає на нього близько пів секунди: чекаємо на стан, а не на час
+  check('поза грою місто справжнє', await page.waitForFunction(() => !document.body.classList.contains('gaming') && !window.__kdt.deck.overlay._deck.layerManager.getLayers().some((l) => /-game|^game-/.test(l.id)),
+    null, { timeout: 10_000, polling: 100 }).then(() => true, () => false));
   await close();
 }
 
