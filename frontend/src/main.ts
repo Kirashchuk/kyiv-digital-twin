@@ -54,7 +54,7 @@ async function boot() {
     if (layerId === 'routes') { showRoutePick(info); return; }
     if (layerId === 'buildings') {
       const p = (info.object as any)?.properties ?? {};
-      if (p.objectid) void showBuilding({ oid: p.objectid, props: p });
+      if (p.objectid) void showBuilding({ oid: p.objectid, props: p, lon: info.coordinate?.[0], lat: info.coordinate?.[1] });
       return;
     }
     if (layerId !== 'overlay' && layerId !== 'trees') void objectCard().then((m) => m.showObject(layerId, info));
@@ -71,6 +71,7 @@ async function boot() {
       if (state.paint?.key.startsWith('plan:')) clearPaint();
     }
   });
+  window.addEventListener('kdt:passport', (e: any) => void showBuilding({ oid: e.detail }));
   window.addEventListener('kdt:plan', (e: any) => { if (!plannerReady) void ensurePlanner().then((m) => m.openPlan(e.detail)); });
 
   // Запит шару, що ще вантажиться, скасовується, коли шар вимикають або починається новіший запит того самого

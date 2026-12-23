@@ -13,10 +13,11 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
+import { lowerQuality, pixelRatio, quality, qualityLevel } from './quality';
 import { emit, state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
-import { ShadowLightingEffect } from './shadows';
-import { groundFor, heightFor, loadAppearance, lookFor, pigment } from './appearance';
+import { motion, ShadowLightingEffect } from './shadows';
+import { appearance, groundFor, heightFor, loadAppearance, loadGround, lookFor, pigment } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
 import { DOTS_BELOW, dotLayer, dotsReady, dotTooltip, prepareDots } from './dots';
 import { declutter, labelLayer, refreshLabels } from './labels';
@@ -94,14 +95,11 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   const wall = new Uint8Array(n * 4);
   const roof = new Uint8Array(n * 4);
   const style = new Uint8Array(n * 4);
-  const ground = new Float32Array(n);  // рельєф: основа стін, м (ground.bin)
-  const lift = new Float32Array(n);    // на скільки центр будівлі вищий за основу, м
   const pos = new Float64Array(n * 3); // lon, lat, z (дахи — висота над карнизом; частини будівель — нижня позначка)
   const src = new Uint32Array(n);      // вершина сліду, чиї властивості має вершина (для дахів — перша вершина полігона)
   const low = new Float32Array(n);     // нижня позначка частини будівлі, м (0 — від землі)
   let lastOid = -1;
   let look = lookFor(0, 1);
-  let gr = groundFor(0);
   for (let i = 0; i < n0; i++) {
     const f = (floors && floors[i]) || 1;
     elevation[i] = heightFor(f, h ? h[i] : 0);
@@ -109,8 +107,7 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     const k = i * 4;
     color[k] = c[0]; color[k + 1] = c[1]; color[k + 2] = c[2]; color[k + 3] = c[3];
     const oid = oids ? oids[i] : 0;
-    if (oid !== lastOid) { look = lookFor(oid, f); gr = groundFor(oid); lastOid = oid; }
-    if (gr) { ground[i] = gr[0]; lift[i] = gr[1]; }
+    if (oid !== lastOid) { look = lookFor(oid, f); lastOid = oid; }
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
     if (wc && wc[i] > 0) { const c = partColor(wc[i]); wall[k] = c[0]; wall[k + 1] = c[1]; wall[k + 2] = c[2]; }
@@ -142,7 +139,7 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
       }
       for (let r = r0; r < r1; r++) {
         const i = n0 + r;
-        src[i] = v0; elevation[i] = elevation[v0]; ground[i] = ground[v0]; lift[i] = lift[v0]; rowIndexes[i] = gids[v0];
+        src[i] = v0; elevation[i] = elevation[v0]; rowIndexes[i] = gids[v0];
         for (let c = 0; c < 4; c++) {
           color[i * 4 + c] = color[v0 * 4 + c]; wall[i * 4 + c] = wall[v0 * 4 + c];
           roof[i * 4 + c] = roof[v0 * 4 + c]; style[i * 4 + c] = style[v0 * 4 + c];
@@ -190,7 +187,8 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
   };
   const withColor = (value: Uint8Array) => ({ ...base, attributes: { ...base.attributes, getFillColor: { size: 4, value, normalized: true } } });
   const floorsColor = { size: 4, value: color, normalized: true };
-  return { analytic: { ...base, attributes: { ...base.attributes, getFillColor: floorsColor, getRoofColor: floorsColor } }, realistic: withColor(wall), ground, lift, low, pos, src, byteLength: n * 64 };
+  return { analytic: { ...base, attributes: { ...base.attributes, getFillColor: floorsColor, getRoofColor: floorsColor } }, realistic: withColor(wall), low, pos, src,
+    outline: nr ? { vertices: n0 - 1, indices: pg.triangles?.value.length ?? 0 } : null, byteLength: n * 56 };
 }
 
 /**
@@ -204,19 +202,23 @@ function onTerrain(tile: any, data: any, exaggeration: number) {
   const key = `${exaggeration}`;
   let t = cache.get(key);
   if (!t) {
-    const { ground, lift, low, pos: src } = tile.solid;
+    const { low, pos: src, src: owner } = tile.solid;
+    const oids = tile.binary.polygons.numericProps.objectid?.value;
     const n = src.length / 3;
     const pos = new Float64Array(src);
     const elev = new Float32Array(n);
     const base = tile.solid.analytic.attributes.getElevation.value;
+    let last = -1, ground = 0, lift = 0;                  // основа стін і на скільки центр будівлі вищий за неї, м
     for (let i = 0; i < n; i++) {
+      const oid = oids ? oids[owner[i]] : 0;
+      if (oid !== last) { [ground, lift] = groundFor(oid) ?? [0, 0]; last = oid; }
       if (low[i] > 0) {
         // частина будівлі над землею (галерея, бані): піднімається разом з верхом будівлі
-        pos[i * 3 + 2] += (ground[i] + lift[i]) * exaggeration;
+        pos[i * 3 + 2] += (ground + lift) * exaggeration;
         elev[i] = base[i];
       } else {
-        pos[i * 3 + 2] += ground[i] * exaggeration;
-        elev[i] = base[i] + lift[i] * exaggeration;
+        pos[i * 3 + 2] += ground * exaggeration;
+        elev[i] = base[i] + lift * exaggeration;
       }
     }
     t = { getPolygon: { size: 3, value: pos }, getElevation: { size: 1, value: elev } };
@@ -283,14 +285,14 @@ class ViewTileset extends Tileset2D {}
 /**
  * Згладжування країв (MSAA) — найдорожча частина кадру на вбудованій відеокарті: deck.gl малює у власне
  * полотно вчетверо більше пікселів. Режими: `?aa=1` / `?aa=0` в адресі — примусово (для вимірювань);
- * інакше — з пам'яті браузера (`kdt.aa`), а за замовчуванням увімкнено на звичайних екранах (на екранах
- * зі щільністю пікселів ≥ 2 краї й так гладкі) і вимикається саме, якщо під час руху карти тримається < 40 FPS.
+ * інакше — з пам'яті браузера (`kdt.aa`), а за замовчуванням увімкнено на звичайних екранах (на щільних
+ * краї й так гладкі) і вимикається саме, якщо під час руху карти тримається < 40 FPS.
  */
 const AA_KEY = 'kdt.aa';
 const aaForced = new URLSearchParams(location.search).get('aa');
 function initialAntialias() {
   if (aaForced === '0' || aaForced === '1') return aaForced === '1';
-  return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 2;
+  return localStorage.getItem(AA_KEY) !== 'off' && window.devicePixelRatio < 1.5 && qualityLevel() === 2;
 }
 
 export class DeckController {
@@ -302,9 +304,18 @@ export class DeckController {
   constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
     this.overlay = this.createOverlay();
     if (aaForced == null) this.watchFrameRate();
+    // Поки карта рухається, 3D малюється з меншою щільністю пікселів: око цього не помічає, а кадр дешевший у рази.
+    // Різкість повертається, щойно рух скінчився.
+    let still = 0;
+    map.on('movestart', () => { window.clearTimeout(still); motion.on = true; this.setPixels(true); });
+    map.on('moveend', () => {
+      window.clearTimeout(still);
+      still = window.setTimeout(() => { motion.on = false; this.setPixels(false); (this.overlay as any)._deck?.redraw('still'); }, 120);
+    });
     map.on('zoom', () => { if (state.paint && this.wasDots !== map.getZoom() < DOTS_BELOW) this.render(); });
     map.on('idle', () => {
-      const moved = !!state.overlay && declutter(map, state.overlay.points).map((l) => l.label).join() !== this.labelKey;
+      if (state.terrain) this.groundRev++;               // довантажилися тайли висот: точки стають на землю
+      const moved = state.terrain || !!state.overlay && declutter(map, state.overlay.points).map((l) => l.label).join() !== this.labelKey;
       if (refreshLabels(map) || moved) this.render();
     });
     // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
@@ -323,7 +334,8 @@ export class DeckController {
   private createOverlay() {
     const overlay = new MapboxOverlay({
       // Тінь відкидають лише будівлі й дерева: пласкі шари в карті тіней зайві, а площина «землі» її затирала
-      layerFilter: ({ layer, renderPass }: any) => renderPass !== 'shadow' || /^(buildings|trees)/.test(layer.id),
+      layerFilter: ({ layer, renderPass }: any) => renderPass !== 'shadow' || /^(buildings|trees)/.test(layer.id) && (quality().farTreeShadows || !layer.id.startsWith('trees-far')),
+      useDevicePixels: this.pixels,
       interleaved: false, layers: [], getTooltip: (info: PickingInfo) => this.tooltip(info),
       // Без preserveDrawingBuffer браузер не копіює буфер кадру після кожного кадру (deck.gl вмикає його за
       // замовчуванням; знімки екрана працюють і без нього).
@@ -336,7 +348,8 @@ export class DeckController {
   /**
    * Частота кадрів під час руху карти (обертання, панорамування, переліт), що почався з уже завантаженими
    * тайлами будівель: два відрізки руху по ≥ 1,5 с поспіль нижче порога — вимикаємо спершу згладжування (< 40 FPS),
-   * далі тіні (< 28 FPS) і запам'ятовуємо це для браузера. Кнопка «Тіні» вмикає їх знову.
+   * далі знижуємо рівень графіки (< 28 FPS, quality.ts): менше дерев і пікселів, а на останньому кроці — без тіней.
+   * Кнопка «Тіні» вмикає їх знову.
    */
   private watchFrameRate() {
     const map = this.map;
@@ -356,15 +369,32 @@ export class DeckController {
         localStorage.setItem(AA_KEY, 'off');
         console.info(`Згладжування вимкнено: ${Math.round(fps)} FPS під час руху карти`);
         this.setAntialias(false);
+      } else if (lowerQuality()) {
+        console.info(`Графіку полегшено: ${Math.round(fps)} FPS під час руху карти`);
+        this.applyQuality();
       } else if (state.shadows) {
         localStorage.setItem('kdt.shadows', 'off');
-        console.info(`Тіні вимкнено: ${Math.round(fps)} FPS під час руху карти`);
         state.shadows = false;
         emit();
       }
     };
     map.on('movestart', onStart);
     map.on('moveend', onEnd);
+  }
+
+  private pixels = pixelRatio(quality().dpr);
+  private setPixels(moving: boolean) {
+    const p = pixelRatio(moving ? quality().moveDpr : quality().dpr);
+    if (p === this.pixels) return;
+    this.pixels = p;
+    this.overlay.setProps({ useDevicePixels: p } as any);
+  }
+  private applyQuality() {
+    if (!quality().shadows) state.shadows = false;
+    this.map.setPixelRatio(pixelRatio(quality().mapDpr));
+    this.setPixels(false);
+    refreshTrees();
+    emit();
   }
 
   /** Контури будівель показаних тайлів — щоб дерева не росли крізь будинки (trees.ts). */
@@ -458,17 +488,21 @@ export class DeckController {
     if (state.paint?.points && !dots) {
       const pt = state.paint.points;
       layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: 4.5,
-        getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index]], getFillColor: [28, 35, 33, 255], stroked: true, getLineColor: [255, 255, 255, 255],
-        lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key] } }));
+        getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index], this.ground(pt.lon[index], pt.lat[index])], getFillColor: [28, 35, 33, 255], stroked: true, getLineColor: [255, 255, 255, 255],
+        lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key, this.groundRev, state.terrain] } }));
     }
     layers.push(...this.overlayLayers());
     // підписи місцевостей: під ними мають лишатися читабельні будинки, тож на великому наближенні їх немає
     if (state.enabled.has('buildings') && this.map.getZoom() < 16.2) {
-      layers.push(labelLayer(realistic && daylight(sunTimestamp(state.sunMinutes)).sky < 0.45));
+      layers.push(labelLayer(realistic && daylight(sunTimestamp(state.sunMinutes)).sky < 0.45, this.ground, state.terrain ? this.groundRev : -1));
     }
     this.effects = [this.lighting()];
     this.overlay.setProps({ layers, effects: this.effects as any[] });
   }
+
+  /** Висота землі в точці, м (0 без рельєфу): інакше точки й лінії аналізу лишалися б на рівні моря, під містом. */
+  private groundRev = 0;
+  private ground = (lon: number, lat: number) => (state.terrain ? this.map.queryTerrainElevation([lon, lat]) ?? 0 : 0);
 
   private wasDots = false;
   private labelKey = '';
@@ -486,24 +520,20 @@ export class DeckController {
     const o = state.overlay;
     if (!o) return [];
     const top = { depthCompare: 'always', depthWriteEnabled: false } as any;
-    const updateTriggers = { getPosition: [o.key], getFillColor: [o.key], getRadius: [o.key], getColor: [o.key] };
+    const gk = state.terrain ? this.groundRev : -1, up = (p: number[]): any => (state.terrain ? [p[0], p[1], this.ground(p[0], p[1])] : p);
+    const updateTriggers = { getPosition: [o.key, gk], getFillColor: [o.key], getRadius: [o.key], getColor: [o.key] };
     const labels = declutter(this.map, o.points);
     this.labelKey = labels.map((l) => l.label).join();
     const out: Layer[] = [];
-    if (o.rings?.length) {
-      out.push(new ScatterplotLayer({ id: 'overlay-rings', data: o.rings, radiusUnits: 'meters', getPosition: (d: any) => d.p, getRadius: (d: any) => d.r,
-        filled: true, getFillColor: (d: any) => [...d.color, 26] as RGBA, stroked: true, getLineColor: (d: any) => [...d.color, 220] as RGBA, lineWidthUnits: 'pixels', getLineWidth: 2,
-        parameters: top, updateTriggers }));
-    }
     if (o.lines.length) {
-      const line = { data: o.lines, getPath: (d: any) => [d.a, d.b], widthUnits: 'pixels' as const, capRounded: true, parameters: top, updateTriggers: { getPath: [o.key], getColor: [o.key] } };
-      out.push(new PathLayer({ ...line, id: 'overlay-halo', getColor: [255, 255, 255, 220], getWidth: 6 }),
-        new PathLayer({ ...line, id: 'overlay-lines', getColor: (d: any) => d.color, getWidth: 3 }));
+      const line = { data: o.lines, getPath: (d: any) => (state.terrain ? d.path.map(up) : d.path), widthUnits: 'pixels' as const, capRounded: true, jointRounded: true, parameters: top, updateTriggers: { getPath: [o.key, gk], getColor: [o.key], getWidth: [o.key] } };
+      out.push(new PathLayer({ ...line, id: 'overlay-halo', getColor: [255, 255, 255, 220], getWidth: (d: any) => (d.thin ? 0 : 6) }),
+        new PathLayer({ ...line, id: 'overlay-lines', getColor: (d: any) => d.color, getWidth: (d: any) => (d.thin ? 2 : 3) }));
     }
-    out.push(new ScatterplotLayer({ id: 'overlay-points', data: o.points, billboard: true, radiusUnits: 'pixels', getPosition: (d: any) => d.p, getRadius: (d: any) => d.r,
+    out.push(new ScatterplotLayer({ id: 'overlay-points', data: o.points, billboard: true, radiusUnits: 'pixels', getPosition: (d: any) => up(d.p), getRadius: (d: any) => d.r,
       getFillColor: (d: any) => d.color, stroked: true, getLineColor: [255, 255, 255, 255], lineWidthUnits: 'pixels', getLineWidth: (d: any) => (d.r > 4 ? 2 : 1), parameters: top, updateTriggers }));
     if (labels.length) {
-      out.push(new TextLayer({ id: 'overlay-labels', data: labels, getPosition: (d: any) => d.p, getText: (d: any) => d.label, getSize: 13,
+      out.push(new TextLayer({ id: 'overlay-labels', data: labels, getPosition: (d: any) => up(d.p), getText: (d: any) => d.label, getSize: 13,
         getColor: (d: any) => (d.big ? [255, 255, 255, 255] : [28, 35, 33, 255]), getPixelOffset: (d: any) => (d.big ? [0, 1] : [0, -16]), background: true,
         getBackgroundColor: (d: any) => (d.big ? [0, 0, 0, 0] : [251, 250, 247, 235]), backgroundPadding: [6, 3], fontFamily: '"Golos Text", "Segoe UI", system-ui, sans-serif', fontWeight: 600, characterSet: 'auto',
         parameters: top, updateTriggers: { ...updateTriggers, getText: [o.key, this.labelKey], getBackgroundColor: [o.key], getPixelOffset: [o.key] } }));
@@ -535,11 +565,11 @@ export class DeckController {
         // замість двох, а вибір так само повертає GeoJSON-об'єкт для картки.
         return new ScatterplotLayer({ ...common, data: data.features, radiusUnits: 'pixels', billboard: true,
           parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, // знаки карти — поверх будинків, а не наполовину в землі
-          getPosition: (f: any) => f.geometry.coordinates,
+          getPosition: (f: any) => { const c = f.geometry.coordinates; return state.terrain ? [c[0], c[1], this.ground(c[0], c[1])] : c; },
           getRadius: (f: any) => (meta.id === 'proposals' ? 6 + Math.min(10, f.properties.votes ?? 0) : s.radius ?? 4),
           getFillColor: (f: any) => (meta.id === 'property_lease' ? LEASE[f.properties.status_object] ?? hex('#e2e8f0') : hex(s.color ?? '#e2e8f0')),
           getLineColor: [255, 255, 255, 255], lineWidthUnits: 'pixels', getLineWidth: 1.5, stroked: true,
-          updateTriggers: { getFillColor: [res.fetched_at], getRadius: [res.fetched_at] } });
+          updateTriggers: { getFillColor: [res.fetched_at], getRadius: [res.fetched_at], getPosition: [state.terrain ? this.groundRev : -1] } });
       case 'vehicles':
         return vehicleLayer(meta, res);
       case 'grid':
@@ -571,7 +601,8 @@ export class DeckController {
     const sky = daylight(sunTimestamp(state.sunMinutes));
     const night = look === 'realistic' ? Math.round(sky.night * 20) / 20 : 0;
     const haze = hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1);
-    const terrainX = state.terrain ? terrainExaggeration() : 0;
+    if (state.terrain && !appearance?.ground) void loadGround().then((ok) => { if (ok) this.render(); });
+    const terrainX = state.terrain && appearance?.ground ? terrainExaggeration() : 0;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
     const mvt = (index: any) => ({
       mvt: { shape: 'binary', coordinates: 'wgs84', tileIndex: index, layers: ['buildings'], workerUrl: mvtWorkerUrl },
@@ -586,7 +617,7 @@ export class DeckController {
       maxZoom: vt.maxzoom,
       extent: KYIV_EXTENT,
       tileSize: vt.tile_size ?? 512,
-      maxCacheByteSize: 96 * 1024 * 1024,
+      maxCacheByteSize: quality().cacheMB * 1024 * 1024,
       TilesetClass: ViewTileset,
       // Під час перельоту чи прокручування нові тайли з'являються щокадру: запити стартують, лише коли вид
       // на 100 мс зупинився, тож проміжні масштаби не вантажаться взагалі.
@@ -632,6 +663,8 @@ export class DeckController {
         extruded: true, filled: true, wireframe: false,
         material,
         realism: 1,
+        outline: props.data.solid.outline,
+        roofShadows: quality().roofShadows,
         night,
         haze,
       } as any) : null),

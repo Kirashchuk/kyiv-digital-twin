@@ -22,6 +22,7 @@ import asyncio
 import gzip
 import json
 import math
+import re
 import shutil
 import sys
 import time
@@ -141,6 +142,24 @@ def _tile_range(z: int) -> tuple[range, range]:
     return range(int(x0[0]), int(x1[0]) + 1), range(int(y0[0]), int(y1[0]) + 1)
 
 
+def drop_typed_numbers(geoms: np.ndarray, props: list[dict]) -> list[int]:
+    """Номер будинку, вписаний у поле поверховості: «вул. Карпатська 65-А» — садиба на 154 м² із «65 поверхами».
+
+    Помилкою вважаємо від 30 поверхів на сліді до 450 м² (таких веж у Києві немає) і від 15 — на сліді до 200 м², якщо
+    число збігається з номером будинку. Секції справжніх багатоповерхівок теж бувають вузькі, але мають власну адресу
+    рідко, а число в них з номером не збігається. Поверховість стає невідомою, далі її оцінює tools/heights.py.
+    """
+    area = shapely.area(geoms) * 71_100 * 111_200                    # м² на широті Києва
+    fixed = []
+    for p, a in zip(props, area):
+        number = re.search(r"(\d+)[^\d/]*(?:/.*)?$", p["addr"])
+        same = number is not None and int(number.group(1)) == p["floors"]
+        if (p["floors"] >= 30 and a < 450) or (p["floors"] >= 15 and a < 200 and same):
+            p["floors"] = 0
+            fixed.append(p["objectid"])
+    return fixed
+
+
 def load_raw():
     geoms, props = [], []
     with RAW.open(encoding="utf-8") as fh:
@@ -157,7 +176,9 @@ def load_raw():
             geoms.append(g)
             props.append({"objectid": int(p["objectid"]), "floors": _floors(p.get("floors")), "addr": addr,
                           "district": (p.get("district") or "").strip()})
-    return np.array(geoms, dtype=object), props
+    out = np.array(geoms, dtype=object)
+    drop_typed_numbers(out, props)
+    return out, props
 
 
 def build_tiles(geoms: np.ndarray, props: list[dict], zooms: list[int]) -> tuple[dict, dict]:

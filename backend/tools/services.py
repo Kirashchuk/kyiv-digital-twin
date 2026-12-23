@@ -1,8 +1,12 @@
 """Послуги, доступність яких рахує двійник: де розташовані, з якого джерела і яка норма відстані.
 
-Норма (`near`) — радіус обслуговування, м: [малоповерхова й садибна забудова, від 6 поверхів]. Де державна норма є,
+Норма (`near`) — відстань, м: [нижча забудова, вища забудова]; межа між ними — `tall_from` поверхів. Де державна норма є,
 вона береться дослівно (`norm`); де її немає, стоїть орієнтир платформи — інтерфейс так і пише, щоб орієнтир
-не сприймали як вимогу. Відстані рахуються по прямій: так визначено й самі радіуси в ДБН.
+не сприймали як вимогу.
+
+Відстань — пішки (tools/walk.py). ДБН В.2.2-5 прямо говорить про «радіус пішохідної доступності» укриттів, а рекомендації
+для зупинок — про «дальність пішохідних підходів». Додаток Е.5 задає «радіус обслуговування» й не каже, як його міряти:
+для таких послуг (`radius_norm`) інтерфейс показує поруч і пряму відстань, якщо за нею послуга в межах норми.
 
 Точки: знімки ГІС Києва (`snapshots/points/*.json`), Портал даних Києва (контейнери), полігони «Київзеленбуду»
 (парки, сквери, лісопарки) і OpenStreetMap — через тайли OpenFreeMap (шар poi), бо Overpass з хмарних сесій недоступний.
@@ -26,25 +30,28 @@ OSM = "© учасники OpenStreetMap (ODbL), через OpenFreeMap"
 GIS = "ГІС Києва"
 DBN_PLAN = "ДБН Б.2.2-12:2019, додаток Е.5"
 DBN_OLD = "ДБН Б.2.2-1-01 (рекомендації)"
-MULTI_STOREY = 6      # від цієї поверховості діє «багатоповерховий» радіус
+MULTI_STOREY = 6      # ДБН В.2.2-5: 300 м — «багатоповерхова» забудова, 500 м — «середньо- та малоповерхова» (до 5 поверхів)
+LOW_RISE = 3          # додаток Е.5: м'якший радіус — лише для «одно- та двоповерхової забудови»
 
 SERVICES: list[dict] = [
-    dict(id="shelter", title="Цілодобове укриття", near=[500, 300], norm="ДБН В.2.2-5:2023, п. 5.5", src=GIS, group="Безпека",
+    dict(id="shelter", title="Цілодобове укриття", near=[500, 300], tall_from=MULTI_STOREY, norm="ДБН В.2.2-5:2023, п. 5.5", src=GIS, group="Безпека",
          note="Лише діючі укриття, відкриті для всіх цілодобово. Укриття шкіл і садків, куди пускають тільки учнів, не враховано."),
     dict(id="heating", title="Пункт незламності", near=[1000, 1000], norm=None, src=GIS, group="Безпека"),
     dict(id="water", title="Бювет", near=[1000, 1000], norm=None, src=GIS, group="Безпека"),
-    dict(id="stop", title="Зупинка", near=[600, 500], norm=DBN_OLD, src=GIS, group="Транспорт"),
+    dict(id="stop", title="Зупинка", near=[600, 500], tall_from=LOW_RISE, norm=DBN_OLD, src=GIS, group="Транспорт"),
     dict(id="metro", title="Метро", near=[1000, 1000], norm=None, src=GIS, group="Транспорт"),
-    dict(id="kindergarten", title="Дитячий садок", near=[500, 300], norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
-    dict(id="school", title="Школа", near=[800, 800], norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
-    dict(id="clinic", title="Поліклініка чи лікарня", near=[1000, 1000], norm=DBN_OLD, src=OSM, group="Щоденне життя"),
-    dict(id="pharmacy", title="Аптека", near=[800, 500], norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
-    dict(id="grocery", title="Продуктовий магазин", near=[800, 500], norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
+    dict(id="kindergarten", title="Дитячий садок", near=[500, 300], tall_from=LOW_RISE, radius_norm=True, norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
+    dict(id="school", title="Школа", near=[800, 800], tall_from=LOW_RISE, radius_norm=True, norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
+    dict(id="clinic", title="Поліклініка чи лікарня", near=[1000, 1000], radius_norm=True, norm=DBN_OLD, src=OSM, group="Щоденне життя"),
+    dict(id="pharmacy", title="Аптека", near=[800, 500], tall_from=LOW_RISE, radius_norm=True, norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
+    dict(id="grocery", title="Продуктовий магазин", near=[800, 500], tall_from=LOW_RISE, radius_norm=True, norm=DBN_PLAN, src=OSM, group="Щоденне життя"),
     dict(id="playground", title="Дитячий майданчик", near=[300, 300], norm=None, src=f"{GIS}, {OSM}", group="Двір і довкілля"),
     dict(id="park", title="Парк чи ліс від 1 га", near=[300, 300], norm="Правило 3-30-300 (Конейнендейк, 2022)",
          src="ГІС Києва, «Київзеленбуд»", group="Двір і довкілля"),
     dict(id="recycling", title="Роздільний збір сміття", near=[300, 300], norm=None, src="Портал даних Києва", group="Двір і довкілля"),
 ]
+for _s in SERVICES:
+    _s.setdefault("tall_from", MULTI_STOREY)
 IDS = [s["id"] for s in SERVICES]
 
 SNAPSHOT_OF = {"shelter": "shelters", "heating": "heating_points", "water": "pump_rooms", "stop": "stops", "metro": "metro_stations"}

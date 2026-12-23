@@ -1,6 +1,6 @@
 // Аналіз на карті: фарбує будинки за даними (state.paint) і показує легенду. Кольори — дві гілки від норми:
 // синя в межах норми, помаранчева поза нею; їх розрізняють і люди з порушенням сприйняття кольорів.
-import { districtOf, isTall, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, radiusFor, type Points } from './access';
+import { districtOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, radiusFor, radiusText, type Points } from './access';
 import { emit, state } from './state';
 
 type RGB = [number, number, number];
@@ -56,14 +56,13 @@ export async function paintService(id: string) {
   const [c, b, d, pts] = await Promise.all([loadCity(), loadBase(), loadDistances(id), loadServicePoints()]);
   const s = c.services.find((x) => x.id === id)!;
   const col = { best: hexRgb(BAND.best), ok: hexRgb(BAND.ok), far: hexRgb(BAND.far), worst: hexRgb(BAND.worst) };
-  const [lo, hi] = s.near;
-  const same = lo === hi;
+  const lo = s.near[0], same = lo === s.near[1];
   setPaint(`svc:${id}`, (o) => {
     if (!b.residents[o]) return null;
-    const m = d[o] * 10, r = radiusFor(s, isTall(b, o));
+    const m = d[o] * 10, r = radiusFor(s, b, o);
     return m <= r / 2 ? col.best : m <= r ? col.ok : m <= 2 * r ? col.far : col.worst;
-  }, `${s.title}: відстань від житлового будинку`, [
-    [BAND.best, same ? `до ${lo / 2} м` : 'до половини норми'], [BAND.ok, same ? `до ${lo} м — у межах ${s.norm ? 'норми' : 'орієнтира'}` : `у межах норми: ${hi} м від 6 поверхів, ${lo} м для нижчих`],
+  }, `${s.title}: скільки йти від будинку`, [
+    [BAND.best, same ? `до ${lo / 2} м` : 'до половини норми'], [BAND.ok, same ? `до ${lo} м — у межах ${s.norm ? 'норми' : 'орієнтира'}` : `у межах норми: ${radiusText(s)}`],
     [BAND.far, same ? `до ${2 * lo} м` : 'до двох норм'], [BAND.worst, 'ще далі'],
   ], s.norm ?? 'Радіус — орієнтир платформи, а не вимога норм', id === 'park' ? undefined : pts[id]);
 }

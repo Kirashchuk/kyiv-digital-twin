@@ -1,6 +1,6 @@
 // «Дані»: місто в числах — чого бракує районам, коли бувають тривоги, яка забудова, скільки зелені, який транспорт.
 // Кожна діаграма пов'язана з картою: клік фарбує будинки за тим самим показником. Числа — з public/access/city.json.
-import { districtNames, fmt, loadCity, pct, people, plural, type City, type Service } from '../access';
+import { districtNames, fmt, loadCity, pct, people, plural, radiusText, type City, type Service } from '../access';
 import { BAND, TYPE_GROUPS, hexRgb, paintFloors, paintGreen, paintNeeds, paintService, paintTypes } from '../paint';
 import { ensureRoutes, routes } from '../routes';
 import { esc, state } from '../state';
@@ -52,12 +52,12 @@ function access() {
     <div class="stat"><b>${district ? c.districts[district].needs_median : c.needs_met.median} із 13</b><span>послуг у межах норми (медіана для мешканців ${district ? `району). Населення району: ${people(residents)}` : `Києва). Усі 13 мають лише ${pct(all13)}`}</span></div>
     <h2>Скільком людям бракує послуги поруч</h2>
     <div class="bars marked">${bars(rows.map((s) => ({ id: s.id, label: s.title, value: lack(s, district || undefined), text: pct(lack(s, district || undefined)),
-      tip: `${s.title}: ${people(lack(s, district || undefined) * residents)} далі за ${s.near[0] === s.near[1] ? s.near[0] : `${s.near[1]}–${s.near[0]}`} м. ${s.norm ?? 'Орієнтир платформи'}.${district ? ` У середньому по місту ${pct(lack(s))}.` : ''}` })), BAND.worst, 1)}</div>
+      tip: `${s.title}: ${people(lack(s, district || undefined) * residents)} мають послугу далі за норму пішки (${radiusText(s)}). ${s.norm ?? 'Орієнтир платформи'}.${district ? ` У середньому по місту ${pct(lack(s))}.` : ` По прямій поза нормою було б лише ${pct(1 - s.within_straight)}.`}` })), BAND.worst, 1)}</div>
     <p class="hint">Клацніть рядок, щоб побачити на карті, які саме будинки поза нормою.</p>
     <h2>Де бракує найбільше</h2>
     ${matrix(c, names)}
     <div class="row"><button id="d-needs" class="ghost">Пофарбувати місто за кількістю послуг</button><button id="d-csv" class="ghost">Таблиця CSV</button></div>
-    <p class="hint">${esc(c.population_note)} Мешканців розподілено за площею житла.</p>`;
+    <p class="hint">Відстані пішохідною мережею, а не по прямій. ${esc(c.population_note)} Мешканців розподілено за площею житла.</p>`;
   (document.getElementById('d-dist') as HTMLSelectElement).onchange = (e) => {
     district = (e.target as HTMLSelectElement).value; access();
     const b = district ? c.districts[district].bounds : null;
@@ -81,15 +81,15 @@ function matrix(c: City, names: string[]) {
   return `<div class="scroll-x"><table class="matrix"><thead><tr><td></td>${names.map((n) => `<th scope="col"><span>${esc(n)}</span></th>`).join('')}</tr></thead>
     <tbody>${rows.map((s) => `<tr><th scope="row">${esc(s.title)}</th>${names.map((n, k) => {
       const v = lack(s, n), t = Math.min(1, v / top);
-      return `<td><button data-cell="${s.id}:${k}" style="background:${ramp(t, LACK)};color:${inkOn(t)}" data-tip="${esc(`${n}, ${s.title.toLowerCase()}: поза нормою ${pct(v, 1)}, медіанна відстань ${s.districts[n].median_m} м`)}">${Math.round(v * 100)}</button></td>`;
+      return `<td><button data-cell="${s.id}:${k}" style="background:${ramp(t, LACK)};color:${inkOn(t)}" data-tip="${esc(`${n}, ${s.title.toLowerCase()}: поза нормою ${pct(v, 1)}, половина живе ближче ніж за ${s.districts[n].median_m} м пішки`)}">${Math.round(v * 100)}</button></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div><p class="hint">Відсоток мешканців району, для яких послуга далі за норму.</p>`;
 }
 
 function download(c: City, names: string[]) {
   const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const n1 = (v: number) => (v * 100).toFixed(1).replace('.', ',');
-  const lines = [['Послуга', 'Радіус до 5 поверхів, м', 'Радіус від 6 поверхів, м', 'Норма', 'Джерело', 'Об’єктів', 'Київ, % поза нормою', ...names.map((n) => `${n}, % поза нормою`), ...names.map((n) => `${n}, медіана, м`)].map(q).join(';'),
-    ...c.services.map((s) => [q(s.title), s.near[0], s.near[1], q(s.norm ?? 'орієнтир платформи'), q(s.src), s.count, n1(lack(s)), ...names.map((n) => n1(lack(s, n))), ...names.map((n) => s.districts[n].median_m)].join(';'))];
+  const lines = [['Послуга', 'Норма для нижчих будинків, м', 'Норма для вищих будинків, м', 'Вищі будинки: від скількох поверхів', 'Документ', 'Джерело', 'Об’єктів', 'Київ, % поза нормою пішки', 'Київ, % поза нормою по прямій', ...names.map((n) => `${n}, % поза нормою`), ...names.map((n) => `${n}, медіана пішки, м`)].map(q).join(';'),
+    ...c.services.map((s) => [q(s.title), s.near[0], s.near[1], s.near[0] === s.near[1] ? '' : s.tall_from, q(s.norm ?? 'орієнтир платформи'), q(s.src), s.count, n1(lack(s)), n1(1 - s.within_straight), ...names.map((n) => n1(lack(s, n))), ...names.map((n) => s.districts[n].median_m)].join(';'))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\ufeff', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `kyiv-dostupnist-${c.generated_at.slice(0, 10)}.csv`;
@@ -125,9 +125,9 @@ function safety() {
     <h2>Скільки укриттів відкриті вночі</h2>
     <div class="stat"><b>${fmt(reg.open)}</b><span>із ${fmt(reg.total)} укриттів у реєстрі міста діючі й відкриті для всіх цілодобово. Ще ${fmt(reg.pupils_only)} приймають лише учнів і працівників закладу</span></div>
     <h2>Хто живе задалеко від цілодобового укриття</h2>
-    ${bars(shelterRows.map((n) => ({ label: n, value: lack(sh, n), text: pct(lack(sh, n), 1), tip: `${n}: ${people(lack(sh, n) * c.districts[n].population)} поза радіусом, медіанна відстань ${sh.districts[n].median_m} м` })), BAND.worst)}
+    ${bars(shelterRows.map((n) => ({ label: n, value: lack(sh, n), text: pct(lack(sh, n), 1), tip: `${n}: ${people(lack(sh, n) * c.districts[n].population)} далі за норму, половина живе ближче ніж за ${sh.districts[n].median_m} м пішки` })), BAND.worst)}
     <div class="row"><button id="d-sh" class="primary">Показати на карті</button><button id="d-shp" class="ghost">Де додати укриття</button></div>
-    <p class="hint">Норма ${sh.near[1]} м для будинків від 6 поверхів і ${sh.near[0]} м для нижчих (${esc(sh.norm!)}). Місткість і стан укриттів не враховано.</p>`;
+    <p class="hint">Норма пішки ${radiusText(sh)} (${esc(sh.norm!)}). Місткість і стан укриттів не враховано.</p>`;
   document.getElementById('d-sh')!.onclick = () => void paintService('shelter');
   document.getElementById('d-shp')!.onclick = () => window.dispatchEvent(new CustomEvent('kdt:plan', { detail: { service: 'shelter' } }));
 }

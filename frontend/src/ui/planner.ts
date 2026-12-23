@@ -1,13 +1,15 @@
 // «Планувальник»: де поставити нове укриття, садок чи аптеку, щоб допомогти якнайбільшій кількості людей.
 // Вибрати послугу → побачити, хто поза нормою → поставити точку на карті або взяти підказку → забрати обґрунтування.
 import {
-  addressOf, buildingAt, KX, KY, districtNames, districtOf, fmt, isTall, latOf, loadBase, loadCity, loadDistances, loadServicePoints, lonOf, pct, people, plural,
+  addressOf, homeAt, KX, KY, districtNames, districtOf, fmt, latOf, loadBase, loadCity, loadDistances, loadServicePoints, loadWalk, lonOf, pct, people, plural,
+  radiusFor, radiusText,
   type Base, type City, type Points, type Service,
 } from '../access';
-import { groundFor, loadAppearance } from '../appearance';
+import { groundFor, loadGround } from '../appearance';
 import { BAND, hexRgb, setPaint } from '../paint';
-import { greedy, reach, type Demand } from '../planner-core';
+import { greedy, Reach, type Demand, type Site } from '../planner-core';
 import { emit, esc, state, toast } from '../state';
+import type { WalkNet } from '../walk-core';
 import { activeTab, onTab, openTab } from './tabs';
 
 /** Метро — це не точка на карті, а лінія; парк потребує ділянки від 1 га: їх планувальник не «ставить». */
@@ -21,6 +23,9 @@ let service: Service, dist: Uint8Array;
 let district = 0;                       // 0 — усе місто, інакше номер району
 let custom: number | null = null;       // власний радіус замість норми, м
 let demand: Demand;
+let reach: Reach;                       // попит на пішохідній мережі
+let net: WalkNet;
+let busy = '';                          // що саме рахується (підпис на кнопці)
 let total = 0;                          // мешканців у вибраній території
 let placing = false;
 let near: Uint8Array | null = null;     // клітинки 100 м, де є забудова
@@ -32,7 +37,7 @@ let starting: Promise<void> | null = null;
 const root = () => document.getElementById('plan-main')!;
 const X = (lon: number) => (lon - city.bbox[0]) * KX, Y = (lat: number) => (lat - city.bbox[1]) * KY;
 const lonAt = (x: number) => city.bbox[0] + x / KX, latAt = (y: number) => city.bbox[1] + y / KY;
-const radius = (tall: boolean) => custom ?? service.near[tall ? 1 : 0];
+const radius = (oid: number) => custom ?? radiusFor(service, base, oid);
 
 export function initPlanner() {
   onTab((t) => { if (t === 'plan') void start(); else if (placing) stopPlacing(); });
@@ -44,7 +49,7 @@ export function initPlanner() {
 async function start() {
   starting ??= (async () => {
     root().innerHTML = '<p class="hint">Завантажую дані про доступність…</p>';
-    [city, base, points] = await Promise.all([loadCity(), loadBase(), loadServicePoints()]);
+    [city, base, points, net] = await Promise.all([loadCity(), loadBase(), loadServicePoints(), loadWalk()]);
     service = city.services.find((s) => s.id === 'shelter')!;
   })();
   try { await starting; } catch (e: any) { starting = null; root().innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -55,7 +60,7 @@ async function start() {
 export async function openPlan(d: { service?: string; district?: number; lon?: number; lat?: number; sites?: [number, number][]; radius?: number | null }) {
   openTab('plan');
   await start();
-  if (d.lon != null) { const o = await buildingAt(d.lon, d.lat!); district = o ? districtOf(base, o) : 0; }
+  if (d.lon != null) { const h = await homeAt(d.lon, d.lat!); district = h ? h.level & 63 : 0; }
   if (d.district != null) district = d.district;
   custom = d.radius ?? null;
   sites = (d.sites ?? []).slice(0, MAX_SITES).map(([lon, lat]) => ({ lon, lat, gain: 0, auto: false }));
@@ -68,32 +73,46 @@ async function select(id: string, keep = false) {
   service = city.services.find((s) => s.id === id)!;
   dist = await loadDistances(id);
   if (!keep) { sites = []; custom = null; }
-  recount();
+  await recount();
 }
 
 /** Попит: житлові будинки вибраної території, для яких послуга далі за радіус. */
-function recount() {
+async function recount() {
   const oid: number[] = [];
   total = 0;
   for (let o = 1; o < base.n; o++) {
     if (!base.residents[o] || (district && districtOf(base, o) !== district)) continue;
     total += base.residents[o];
-    if (dist[o] * 10 > radius(isTall(base, o))) oid.push(o);
+    if (dist[o] * 10 > radius(o)) oid.push(o);
   }
   const n = oid.length;
   demand = { oid: Int32Array.from(oid), x: new Float64Array(n), y: new Float64Array(n), w: new Float64Array(n), r: new Float64Array(n), n };
   oid.forEach((o, i) => {
     demand.x[i] = X(lonOf(base, city, o)); demand.y[i] = Y(latOf(base, city, o));
-    demand.w[i] = base.residents[o]; demand.r[i] = radius(isTall(base, o));
+    demand.w[i] = base.residents[o]; demand.r[i] = radius(o);
   });
+  reach = new Reach(net, demand);
   settle();
+  if (sites.length) await ready();
 }
+
+/** Прив'язати попит до мережі (раз на вибір послуги, району чи норми); false — вибір уже змінився. */
+let prepared: { reach: Reach; done: Promise<boolean> } | null = null;
+async function ready(): Promise<boolean> {
+  const r = reach;
+  if (prepared?.reach !== r) prepared = { reach: r, done: r.prepare(() => reach === r) };
+  const first = !linked.has(r);
+  const ok = await prepared.done;
+  if (ok && first) { linked.add(r); settle(); }
+  return ok && reach === r;
+}
+const linked = new WeakSet<Reach>();
 
 /** Внесок кожної точки в порядку розміщення, колір будинків і числа панелі. */
 function settle() {
   const done = new Uint8Array(demand.n);
-  for (const s of sites) {
-    const r = reach(demand, X(s.lon), Y(s.lat), done);
+  for (const s of linked.has(reach) ? sites : []) {
+    const r = reach.from(X(s.lon), Y(s.lat), done);
     s.gain = r.gain;
     // орієнтир — адреса найбільшого з будинків, яким точка допоможе
     let top = -1;
@@ -107,11 +126,11 @@ function settle() {
   setPaint(`plan:${++rev}`, (o) => {
     if (!base.residents[o] || (k && districtOf(base, o) !== k)) return null;
     if (helped.has(o)) return fixed;
-    const m = d[o] * 10, r = radius(isTall(base, o));
+    const m = d[o] * 10, r = radius(o);
     return m <= r ? ok : m <= 2 * r ? far : worst;
   }, `${service.title}: хто поза нормою`, [
     ...(sites.length ? [[FIXED, 'допоможуть нові точки'] as [string, string]] : []),
-    [SERVED, 'у межах радіуса'], [BAND.far, 'до двох радіусів'], [BAND.worst, 'ще далі'],
+    [SERVED, 'у межах норми'], [BAND.far, 'до двох норм'], [BAND.worst, 'ще далі'],
   ], undefined, points[service.id]);
   draw();
   render();
@@ -120,8 +139,10 @@ function settle() {
 function draw() {
   const pts: any[] = [];
   sites.forEach((s, i) => pts.push({ p: [s.lon, s.lat], color: hexRgb(FIXED), r: 11, label: `${i + 1}`, big: true }));
-  const r = radius(true);
-  state.overlay = { key: `plan:${rev}`, lines: [], points: pts, rings: sites.map((s) => ({ p: [s.lon, s.lat], r, color: hexRgb(FIXED) })) };
+  // куди від точки можна дійти в межах норми: вулиці, стежки й двори замість кола
+  const r = custom ?? service.near[1], color = [...hexRgb(FIXED), 95];
+  const lines = sites.flatMap((s) => net && reach.streets(X(s.lon), Y(s.lat), r).map(([x0, y0, x1, y1]) => ({ path: [[lonAt(x0), latAt(y0)], [lonAt(x1), latAt(y1)]], color, thin: true })));
+  state.overlay = { key: `plan:${rev}`, lines, points: pts };
   emit();
 }
 
@@ -129,7 +150,6 @@ const beyond = () => { let s = 0; for (let i = 0; i < demand.n; i++) s += demand
 
 function render() {
   const out = beyond(), gain = sites.reduce((a, s) => a + s.gain, 0);
-  const same = service.near[0] === service.near[1];
   const names = districtNames(city);
   const place = district ? `${names[district - 1]} район` : 'Київ';
   root().innerHTML = `<h1>Де поставити новий об'єкт</h1>
@@ -138,27 +158,27 @@ function render() {
         `<option value="${s.id}" ${s === service ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></label>
       <label>Де<select id="pl-dist"><option value="0">Увесь Київ</option>${names.map((n, i) =>
         `<option value="${i + 1}" ${district === i + 1 ? 'selected' : ''}>${esc(n)} район</option>`).join('')}</select></label></div>
-    <label class="range">Радіус доступності: <b id="pl-rv">${custom ? `${custom} м` : same ? `${service.near[0]} м` : `${service.near[1]} м від 6 поверхів, ${service.near[0]} м для нижчих`}</b>
+    <label class="range">Не далі, ніж пішки: <b id="pl-rv">${custom ? `${custom} м` : radiusText(service)}</b>
       <input id="pl-r" type="range" min="100" max="1500" step="50" value="${custom ?? service.near[1]}"/>
-      <span class="hint">${custom ? '<button id="pl-norm" class="link">Повернути норму</button>' : service.norm ? esc(service.norm) : 'Орієнтир платформи, у нормах радіуса немає'}</span></label>
-    <div class="stat"><b>${fmt(out - gain)}</b><span>${plural(out - gain, 'мешканець', 'мешканці', 'мешканців')} за межами радіуса, ${pct((out - gain) / Math.max(1, total), 1)} (${esc(place)})
+      <span class="hint">${custom ? '<button id="pl-norm" class="link">Повернути норму</button>' : service.norm ? esc(service.norm) : 'Орієнтир платформи, у нормах відстані немає'}</span></label>
+    <div class="stat"><b>${fmt(out - gain)}</b><span>${plural(out - gain, 'мешканець', 'мешканці', 'мешканців')} живуть далі, ${pct((out - gain) / Math.max(1, total), 1)} (${esc(place)})
       ${gain ? `<em>було ${fmt(out)}, нові точки допоможуть ${people(gain)}</em>` : ''}</span></div>
     <div class="row"><button id="pl-put" class="${placing ? 'on' : 'primary'}">${placing ? 'Клацніть на карті. Готово' : 'Поставити точку'}</button>
-      <button id="pl-auto" class="ghost" ${out - gain < 1 ? 'disabled' : ''}>Підказати 5 місць</button></div>
+      <button id="pl-auto" class="ghost" ${out - gain < 1 || busy ? 'disabled' : ''}>${busy || 'Підказати 5 місць'}</button></div>
     ${sites.length ? `<ol class="sites">${sites.map((s, i) => `<li><button class="site" data-i="${i}" data-tip="Показати на карті"><b>${i + 1}</b><span>+${people(s.gain)}<small>${s.near ? `біля ${esc(s.near)}` : s.auto ? 'підказане місце' : 'поставлено вручну'}</small></span></button>
         <button class="x" data-x="${i}" aria-label="Прибрати точку ${i + 1}">×</button></li>`).join('')}</ol>
       <div class="row"><button id="pl-prop" class="primary">Оформити пропозицію</button><button id="pl-copy" class="ghost">Копіювати обґрунтування</button>
         <button id="pl-share" class="ghost">Посилання</button><button id="pl-clear" class="ghost">Очистити</button></div>` : ''}
-    <p class="hint">Підказка показує центр зони, де новий об'єкт охопить найбільше людей поза радіусом, а не готову ділянку. Власність, мережі й місткість потрібно перевіряти окремо.${service.note ? ` ${esc(service.note)}` : ''}${service.id === 'shelter' ? ' У реєстрі міста можуть бути не всі укриття, зокрема паркінги нових житлових комплексів.' : ''}</p>`;
+    <p class="hint">Підказка показує центр зони, де новий об'єкт охопить найбільше людей, яким зараз далеко, а не готову ділянку. Лінії довкола точки — куди від неї можна дійти в межах норми. Власність, мережі й місткість потрібно перевіряти окремо.${service.note ? ` ${esc(service.note)}` : ''}${service.id === 'shelter' ? ' У реєстрі міста можуть бути не всі укриття, зокрема паркінги нових житлових комплексів.' : ''}</p>`;
   const $ = (id: string) => document.getElementById(id);
   ($('pl-svc') as HTMLSelectElement).onchange = (e) => void select((e.target as HTMLSelectElement).value);
-  ($('pl-dist') as HTMLSelectElement).onchange = (e) => { district = +(e.target as HTMLSelectElement).value; sites = []; recount(); flyDistrict(); };
+  ($('pl-dist') as HTMLSelectElement).onchange = (e) => { district = +(e.target as HTMLSelectElement).value; sites = []; void recount(); flyDistrict(); };
   const range = $('pl-r') as HTMLInputElement;
   range.oninput = () => { $('pl-rv')!.textContent = `${range.value} м`; };
-  range.onchange = () => { custom = +range.value; recount(); };
-  $('pl-norm')?.addEventListener('click', () => { custom = null; recount(); });
+  range.onchange = () => { custom = +range.value; void recount(); };
+  $('pl-norm')?.addEventListener('click', () => { custom = null; void recount(); });
   $('pl-put')!.onclick = () => { if (placing) stopPlacing(); else startPlacing(); render(); };
-  $('pl-auto')!.onclick = suggest;
+  $('pl-auto')!.onclick = () => void suggest();
   $('pl-clear')?.addEventListener('click', () => { sites = []; settle(); });
   $('pl-copy')?.addEventListener('click', () => void copy(justification(), 'Обґрунтування скопійовано'));
   $('pl-share')?.addEventListener('click', () => void copy(shareUrl(), 'Посилання на план скопійовано'));
@@ -181,6 +201,7 @@ function startPlacing() {
     if (sites.length < MAX_SITES) sites.push({ lon, lat, gain: 0, auto: false }); else toast(`У плані до ${MAX_SITES} точок`);
     state.pickMode = pick;               // одна кнопка — кілька точок поспіль
     settle();
+    if (!linked.has(reach)) void ready();
   };
   state.pickMode = pick;
 }
@@ -199,12 +220,20 @@ function builtUp(): (x: number, y: number) => boolean {
   return (x, y) => near![Math.floor(y / 100) * W + Math.floor(x / 100)] === 1;
 }
 
-function suggest() {
-  const done = new Uint8Array(demand.n);
-  for (const s of sites) for (const i of reach(demand, X(s.lon), Y(s.lat), done).covered) done[i] = 1;
-  const found = greedy(demand, Math.min(5, MAX_SITES - sites.length), builtUp(), done);
+async function suggest() {
+  const r = reach;
+  busy = 'Шукаю місця…'; render();
+  let found: Site[] | null = null;
+  try {
+    if (await ready()) {
+      const done = new Uint8Array(demand.n);
+      for (const s of sites) for (const i of r.from(X(s.lon), Y(s.lat), done).covered) done[i] = 1;
+      found = await greedy(r, Math.min(5, MAX_SITES - sites.length), builtUp(), done, () => reach === r);
+    }
+  } finally { busy = ''; }
+  if (!found || reach !== r) { render(); return; }         // поки рахували, вибрали інше
   sites.push(...found.map((f) => ({ lon: lonAt(f.x), lat: latAt(f.y), gain: f.gain, auto: true })));
-  if (!found.length) toast('Поза радіусом нікого не лишилося');
+  if (!found.length) toast('Усім тут уже недалеко');
   settle();
   if (found.length) fit(sites.map((s) => [s.lon, s.lat]));
 }
@@ -222,12 +251,12 @@ function flyDistrict() {
 function justification() {
   const out = beyond(), gain = sites.reduce((a, s) => a + s.gain, 0);
   const where = district ? `${districtNames(city)[district - 1]} район` : 'Київ';
-  const r = custom ? `${custom} м` : service.near[0] === service.near[1] ? `${service.near[0]} м` : `${service.near[1]} м для будинків від 6 поверхів і ${service.near[0]} м для нижчих`;
+  const r = custom ? `${custom} м` : radiusText(service);
   return [
-    `${service.title}, ${where}. Поза радіусом ${r}${service.norm && !custom ? ` (${service.norm})` : ''} живуть приблизно ${people(out)}, це ${pct(out / Math.max(1, total), 1)} населення території.`,
+    `${service.title}, ${where}. Далі за норму (${r}${service.norm && !custom ? `, ${service.norm}` : ', орієнтир'}) пішки живуть приблизно ${people(out)}, це ${pct(out / Math.max(1, total), 1)} населення території.`,
     `Запропоновані точки (${sites.length}) наблизять послугу для ${people(gain)}:`,
     ...sites.map((s, i) => `${i + 1}) ${s.near ? `біля ${s.near} ` : ''}(${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}): +${people(s.gain)}`),
-    `Дані: ${service.src}, населення районів розподілено за площею житла. Відстань по прямій від центру будинку. Мешканців оцінено, це не облік.`,
+    `Дані: ${service.src}, населення районів розподілено за площею житла. Відстань пішки вулицями, стежками й дворами за OpenStreetMap${service.radius_norm ? '; сам документ не визначає, як міряти радіус обслуговування' : ''}. Мешканців оцінено, це не облік.`,
   ].join('\n');
 }
 
@@ -259,7 +288,7 @@ export function initFlood() {
     document.getElementById('fl-val')!.textContent = `${lvl.value.replace('.', ',')} м`;
     state.floodLevel = on.checked ? +lvl.value : null; emit();
     if (!on.checked) { out.textContent = ''; return; }
-    const [b] = await Promise.all([loadBase(), loadAppearance()]);
+    const [b] = await Promise.all([loadBase(), loadGround()]);
     let r = 0, n = 0;
     for (let o = 1; o < b.n; o++) { if (!b.residents[o]) continue; const g = groundFor(o); if (g && g[0] < +lvl.value) { r += b.residents[o]; n++; } }
     out.textContent = `Нижче позначки стоять ${fmt(n)} ${plural(n, 'житловий будинок', 'житлові будинки', 'житлових будинків')}, у них ≈ ${people(r)}.`;

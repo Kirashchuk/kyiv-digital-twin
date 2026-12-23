@@ -111,7 +111,8 @@ export function pigment(c: RGB): RGB {
   const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
   let hue = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;   // 0…6
   let S = Math.min(sat, 0.29 + 0.08 * Math.cos((hue * Math.PI) / 3));       // теплі фарби насиченіші за холодні
-  let L = 0.2 + 0.66 * Math.min(1, Math.max(0, (l - 0.05) / 0.92));
+  let L = 0.2 + 0.6 * Math.min(1, Math.max(0, (l - 0.05) / 0.92));          // найсвітліше — 0,8: на сонці біле не вибілюється
+  if (d && (hue < 0.55 || hue > 5.5) && S > 0.2) L = Math.min(L, 0.5);       // червоний дах — цегла й черепиця, а не корал
   if (d && hue > 0.55 && hue < 1.4) { hue = 0.68; S = Math.min(sat, 0.46); L = Math.max(L, 0.6); }   // жовтий на стінах — вохра, на банях — золото
   if (d && hue > 3.3 && hue < 5.2) { hue = 3.35; S = Math.min(S, 0.2); }     // фіалкових дахів не буває: сталева синь
   const C = (1 - Math.abs(2 * L - 1)) * S, x = C * (1 - Math.abs((hue % 2) - 1)), m = L - C / 2;
@@ -130,10 +131,9 @@ export function loadAppearance(): Promise<Appearance | null> {
   pending ??= (async () => {
     const base = `${import.meta.env.BASE_URL}tiles/buildings/`;
     try {
-      const [bin, meta, ground, tiles, roofs, roofMeta, types] = await Promise.all([
+      const [bin, meta, tiles, roofs, roofMeta, types] = await Promise.all([
         fetch(`${base}appearance.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
         fetch(`${base}appearance.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))),
-        fetch(`${base}ground.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
         fetch(`${base}meta.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
         fetchKdt('tiles/buildings/roofs.kdt').catch(() => null),
         fetch(`${base}roofs.json`).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve({}))).catch(() => ({})),
@@ -150,7 +150,7 @@ export function loadAppearance(): Promise<Appearance | null> {
         roofDefaults: meta.roof_defaults ?? {},
         heightModel: hm?.a != null ? { a: hm.a, b: hm.b, minFloors: hm.min_floors ?? 3, mpf: hm.below_m_per_floor ?? 3 } : null,
         roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => steel(hex(c))), roofScenes: roofMeta.scenes ?? [], types,
-        ground: ground ? new Uint8Array(ground) : null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
+        ground: null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);
       appearance = null;
@@ -158,6 +158,18 @@ export function loadAppearance(): Promise<Appearance | null> {
     return appearance;
   })();
   return pending;
+}
+
+let groundPending: Promise<boolean> | null = null;
+/** Рельєф під будівлями (413 КБ) — лише для ввімкненого рельєфу, рівня води й картки 3D-моделі. */
+export function loadGround(): Promise<boolean> {
+  groundPending ??= loadAppearance().then(async (a) => {
+    const r = await fetch(`${import.meta.env.BASE_URL}tiles/buildings/ground.bin`);
+    if (!a || !r.ok) throw new Error('ground.bin');
+    a.ground = new Uint8Array(await r.arrayBuffer());
+    return true;
+  }).catch(() => { groundPending = null; return false; });
+  return groundPending;
 }
 
 /** Цілочисельний хеш objectid → стабільний варіант кольору й «випадковість» вікон. */

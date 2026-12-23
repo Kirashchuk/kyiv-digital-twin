@@ -2,18 +2,23 @@
 // Файли вантажаться, коли їх уперше потребує вкладка; усе місто — кілька типізованих масивів за objectid.
 import { api } from './api';
 import { fetchKdt } from './kdt';
+import type { WalkNet } from './walk-core';
 
 export interface Service {
   id: string; title: string; group: string; src: string; count: number;
-  near: [number, number];                        // радіус, м: для будинків до 5 поверхів і від 6
+  near: [number, number];                        // норма, м: для нижчих будинків і для будинків від tall_from поверхів
+  tall_from: number;
+  radius_norm?: boolean;                         // документ задає радіус обслуговування й не каже, як його міряти
   norm: string | null;                           // документ, звідки радіус; null — орієнтир платформи
   note?: string;                                 // що саме пораховано, якщо назви мало
-  within: number; beyond_residents: number;
+  within: number; beyond_residents: number;      // пішки
+  within_straight: number;                       // те саме по прямій — для порівняння
   quantiles_m: number[];                         // 21 квантиль відстані, зважений на мешканців
   districts: Record<string, { within: number; median_m: number }>;
 }
 export interface City {
   generated_at: string; population: number; population_note: string; buildings: number; residential_buildings: number;
+  home_cell_m: number; home_cells: string[];     // паспортні клітинки: крок і назви файлів homes/<назва>.kdt
   bbox: number[]; objectids: number; step_m: number; types: string[]; type_counts: [number, number][];
   services: Service[]; needs_met: { histogram: number[]; median: number }; green_quantiles: number[];
   districts: Record<string, { population: number; area_km2: number; buildings: number; center: [number, number]; bounds: [number, number, number, number];
@@ -61,14 +66,83 @@ export const loadServicePoints = once<Record<string, Points>>(async () => {
   return out;
 });
 
-const loadManagers = once<Map<number, string>>(async () => {
-  const j: { names: string[]; oid: number[]; n: number[] } = await json('managers.json');
-  const m = new Map<number, string>();
-  let o = 0;
-  j.oid.forEach((d, i) => { o += d; m.set(o, j.names[j.n[i]]); });
-  return m;
+/** Пішохідна мережа міста (≈1,2 МБ): лише для планувальника й шляхів на карті, тож вантажиться на вимогу. */
+export const loadWalk = once<WalkNet>(async () => {
+  const [{ WalkNet }, raw] = await Promise.all([import('./walk-core'), fetchKdt(`${DIR}walk.kdt`)]);
+  return new WalkNet(raw);
 });
-export const managerOf = async (oid: number) => (await loadManagers().catch(() => null))?.get(oid) ?? null;
+
+// ------------------------------------------------------------------ паспорт: одна клітинка міста замість усіх файлів
+export interface HomeRow { d: number; straight: number; p: [number, number] | null; name: string | null }
+export interface Home {
+  oid: number; lon: number; lat: number; residents: number; level: number; type: number; green: number; needs: number;
+  manager: string | null; rows: HomeRow[];       // rows — у порядку city.services
+}
+interface HomeCell { n: number; oid: Uint32Array; u16: Uint16Array; u8: Uint8Array; head: { places: Record<string, [number, number, string][]>; managers: string[] } }
+
+const homeCells = new Map<string, Promise<HomeCell>>();
+function loadHomeCell(key: string): Promise<HomeCell> {
+  let p = homeCells.get(key);
+  if (!p) {
+    p = fetchKdt(`${DIR}homes/${key}.kdt`).then((raw) => {
+      const buf = raw.byteOffset % 4 ? raw.slice() : raw;
+      const len = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
+      const head = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + len))), n: number = head.n;
+      const at = buf.byteOffset + 4 + len, wide = 4 + Object.keys(head.places).length;
+      return { n, head, oid: new Uint32Array(buf.buffer, at, n), u16: new Uint16Array(buf.buffer, at + 4 * n, wide * n), u8: new Uint8Array(buf.buffer, at + 4 * n + 2 * wide * n) };
+    });
+    p.catch(() => homeCells.delete(key));
+    homeCells.set(key, p);
+  }
+  return p;
+}
+const cellIndex = once<Uint16Array>(async () => { const r = await fetchKdt(`${DIR}cells.kdt`); return new Uint16Array(r.slice().buffer); });
+
+function readHome(c: City, h: HomeCell, i: number): Home {
+  const { n, u16, u8, head } = h, S = c.services;
+  const wide = (k: number) => u16[k * n + i], byte = (k: number) => u8[k * n + i];
+  return {
+    oid: h.oid[i], lon: c.bbox[0] + (wide(0) / 65535) * (c.bbox[2] - c.bbox[0]), lat: c.bbox[1] + (wide(1) / 65535) * (c.bbox[3] - c.bbox[1]),
+    residents: wide(2), manager: head.managers[wide(3)] ?? null, level: byte(0), type: byte(1), green: byte(2), needs: byte(3),
+    rows: S.map((s, k) => {
+      const p = head.places[s.id][wide(4 + k)];
+      return { d: byte(4 + k) * 10, straight: byte(4 + S.length + k) * 10, p: p ? [p[0], p[1]] : null, name: p?.[2] || null };
+    }),
+  };
+}
+
+/** Дані паспорта за номером будівлі; точка поруч (де клацнули) звільняє від покажчика cells.kdt. */
+export async function homeOf(oid: number, lon?: number, lat?: number): Promise<Home | null> {
+  const c = await loadCity();
+  const find = async (key: string) => {
+    const h = await loadHomeCell(key), i = h.oid.indexOf(oid);
+    return i < 0 ? null : readHome(c, h, i);
+  };
+  if (lon != null && lat != null) for (const key of cellsAround(c, lon, lat, 0)) { const r = await find(key); if (r) return r; }
+  const k = (await cellIndex())[oid];
+  return k ? find(c.home_cells[k - 1]) : null;
+}
+
+function cellsAround(c: City, lon: number, lat: number, m: number) {
+  const x = (lon - c.bbox[0]) * KX, y = (lat - c.bbox[1]) * KY, S = c.home_cell_m, out: string[] = [];
+  for (let i = Math.floor((x - m) / S); i <= Math.floor((x + m) / S); i++) for (let j = Math.floor((y - m) / S); j <= Math.floor((y + m) / S); j++) {
+    if (c.home_cells.includes(`${i}_${j}`)) out.push(`${i}_${j}`);
+  }
+  return out;
+}
+
+/** Будівля, найближча до точки (центр не далі за maxM). Житлові мають перевагу над сараями поруч. */
+export async function homeAt(lon: number, lat: number, maxM = 80): Promise<Home | null> {
+  const c = await loadCity();
+  const cells = await Promise.all(cellsAround(c, lon, lat, maxM).map(loadHomeCell));
+  let best: Home | null = null, bd = maxM;
+  for (const h of cells) for (let i = 0; i < h.n; i++) {
+    const bx = c.bbox[0] + (h.u16[i] / 65535) * (c.bbox[2] - c.bbox[0]), by = c.bbox[1] + (h.u16[h.n + i] / 65535) * (c.bbox[3] - c.bbox[1]);
+    const d = metres(lon, lat, bx, by) + (h.u16[2 * h.n + i] ? 0 : 20);
+    if (d < bd) { bd = d; best = readHome(c, h, i); }
+  }
+  return best;
+}
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
@@ -78,32 +152,13 @@ export const metres = (aLon: number, aLat: number, bLon: number, bLat: number) =
 export const lonOf = (b: Base, c: City, oid: number) => c.bbox[0] + (b.x[oid] / 65535) * (c.bbox[2] - c.bbox[0]);
 export const latOf = (b: Base, c: City, oid: number) => c.bbox[1] + (b.y[oid] / 65535) * (c.bbox[3] - c.bbox[1]);
 export const districtNames = (c: City) => Object.keys(c.districts);     // порядок = номер району − 1
-export const districtOf = (b: Base, oid: number) => b.district[oid] & 127;
-/** Будинок від 6 поверхів: для нього норми відстаней суворіші. */
-export const isTall = (b: Base, oid: number) => (b.district[oid] & 128) !== 0;
-export const radiusFor = (s: Service, tall: boolean) => s.near[tall ? 1 : 0];
-
-/** Будівля, найближча до точки (центр не далі за maxM). Житлові мають перевагу над сараями поруч. */
-export async function buildingAt(lon: number, lat: number, maxM = 80): Promise<number | null> {
-  const [c, b] = await Promise.all([loadCity(), loadBase()]);
-  let best = -1, bd = maxM;
-  const kx = ((c.bbox[2] - c.bbox[0]) / 65535) * KX, ky = ((c.bbox[3] - c.bbox[1]) / 65535) * KY;
-  const x = ((lon - c.bbox[0]) * KX) / kx, y = ((lat - c.bbox[1]) * KY) / ky;
-  for (let i = 1; i < b.n; i++) {
-    if (!b.x[i]) continue;
-    const dx = Math.abs(b.x[i] - x) * kx;
-    if (dx > bd) continue;
-    const d = Math.hypot(dx, (b.y[i] - y) * ky) + (b.residents[i] ? 0 : 20);
-    if (d < bd) { bd = d; best = i; }
-  }
-  return best < 0 ? null : best;
-}
-
-export function nearestPoint(p: Points, lon: number, lat: number): number {
-  let best = -1, bd = Infinity;
-  for (let i = 0; i < p.n; i++) { const d = metres(lon, lat, p.lon[i], p.lat[i]); if (d < bd) { bd = d; best = i; } }
-  return best;
-}
+// байт «район»: номер району, біт 64 — від 3 поверхів, біт 128 — від 6
+export const districtOf = (b: Base, oid: number) => b.district[oid] & 63;
+/** Норма залежить від поверховості; межа своя в кожному документі: 3 поверхи (ДБН Б.2.2-12) чи 6 (ДБН В.2.2-5). */
+export const radiusAt = (s: Service, level: number) => s.near[level & (s.tall_from >= 6 ? 128 : 64) ? 1 : 0];
+export const radiusFor = (s: Service, b: Base, oid: number) => radiusAt(s, b.district[oid]);
+/** «300 м від 6 поверхів, 500 м для нижчих» або просто «800 м». */
+export const radiusText = (s: Service) => (s.near[0] === s.near[1] ? `${fmt(s.near[0])} м` : `${s.near[1]} м від ${s.tall_from} поверхів, ${s.near[0]} м для нижчих`);
 
 /** Частка мешканців міста, які живуть не далі за d метрів від послуги (0…1), — за квантилями. */
 export function shareCloser(q: number[], v: number): number {
@@ -112,11 +167,12 @@ export function shareCloser(q: number[], v: number): number {
   return 1;
 }
 
-/** Хвилини пішки: пряма відстань × 1,3 (обхід будинків і кварталів), 4,5 км/год. */
-export const walkMinutes = (m: number) => Math.max(1, Math.round((m * 1.3) / 75));
+/** Хвилини пішки, 4,5 км/год. */
+export const walkMinutes = (m: number) => Math.max(1, Math.round(m / 75));
 export const fmt = (v: number) => Math.round(v).toLocaleString('uk-UA');
 export const pct = (v: number, digits = 0) => `${(v * 100).toLocaleString('uk-UA', { maximumFractionDigits: digits })}\u00a0%`;
-export const fmtM = (m: number) => (m >= 2550 ? 'понад 2,5 км' : m >= 1000 ? `${(m / 1000).toLocaleString('uk-UA', { maximumFractionDigits: 1 })} км` : `${m < 10 ? 'до 10' : Math.round(m)} м`);
+/** Відстань тими самими одиницями, що й норма: «1 020 м» за норми 1 000 м, а не «1 км». */
+export const fmtM = (m: number) => (m >= 2550 ? 'понад 2,5 км' : m >= 2000 ? `${(m / 1000).toLocaleString('uk-UA', { maximumFractionDigits: 1 })} км` : `${m < 10 ? 'до 10' : fmt(m)} м`);
 const addresses = new Map<number, Promise<string | null>>();
 /** Адреса будинку з ГІС Києва за номером будівлі (на вимогу, з пам'яттю). */
 export function addressOf(oid: number): Promise<string | null> {

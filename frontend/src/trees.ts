@@ -5,13 +5,13 @@
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type * as maplibregl from 'maplibre-gl';
 import { ensureGreen, greenAt } from './ground';
+import { quality } from './quality';
 
 type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean; far: boolean };
 
 const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
 const KY = 110540;
 const ORIGIN = [30, 50];
-const MAX_TREES = 32000;
 const MIN_ZOOM = 14.5;
 const CELL = 9;                  // крок сітки, м
 /** Частка клітинок з деревом за класом зелені: немає, трава, окремі дерева, густі крони. */
@@ -128,12 +128,12 @@ const BROADLEAF_FAR = broadleafMesh(CROWN_FAR, false);
 const CONIFER_MESH = coniferMesh();
 
 // ------------------------------------------------------------------ де не можна садити
-/** Маска забудови й доріг довкола центру: крок 3 м, 1 — зайнято. Малюється на полотні з контурів тайлів будівель. */
-const MASK_M = 3;
+/** Маска забудови й доріг довкола центру: крок 3–4 м, 1 — зайнято. Малюється на полотні з контурів тайлів будівель. */
 export interface Footprints { pos: Float64Array; rings: ArrayLike<number>; count: number }
 const ROAD_W: Record<string, number> = { motorway: 28, trunk: 25, primary: 20, secondary: 15, tertiary: 12, minor: 8, service: 5, rail: 6, transit: 5 };
 
 function buildMask(map: maplibregl.Map, cx: number, cy: number, radius: number, footprints: Footprints[]) {
+  const MASK_M = radius > 1300 ? 4 : 3;
   const n = Math.ceil((2 * radius) / MASK_M);
   const c = document.createElement('canvas');
   c.width = c.height = n;
@@ -189,7 +189,7 @@ let trees: Tree[] = [];
 let layersCache: Tree[][] = [];
 let version = 0;
 
-const viewRadius = (zoom: number) => Math.min(2400, 1700 * 2 ** (16 - zoom));
+const viewRadius = (zoom: number) => Math.min(quality().treeRadius, 1700 * 2 ** (16 - zoom));
 
 /**
  * Дерева за виміряною зеленню: світова сітка з кроком 9 м; у клітинці з густими кронами дерево є майже завжди,
@@ -234,10 +234,11 @@ function scatter(map: maplibregl.Map, footprints: Footprints[]): Tree[] {
       out.push({ p: [lng, lat, onTerrain ? map.queryTerrainElevation([lng, lat]) ?? 0 : 0], h, s: con ? h * 0.55 : h * (0.62 + 0.28 * r4), c: col, con, far: d2 > near2 });
     }
   }
-  if (out.length > MAX_TREES) {
+  const most = quality().trees;
+  if (out.length > most) {
     const d = (t: Tree) => ((t.p[0] - c.lng) * KX) ** 2 + ((t.p[1] - c.lat) * KY) ** 2;
     out.sort((a, b) => d(a) - d(b));
-    out.length = MAX_TREES;
+    out.length = most;
   }
   return out;
 }
@@ -249,9 +250,21 @@ export const refreshTrees = () => schedule();
 /** Перераховує дерева після руху карти (з затримкою) і просить перемалювати шари. */
 export function initTrees(map: maplibregl.Map, footprints: () => Footprints[], rerender: () => void) {
   let timer = 0;
+  // Перерахунок коштує десятки мілісекунд (на телефоні — сотні), тож після обертання чи короткого зсуву, коли нових
+  // тайлів немає, лишаються ті самі дерева.
+  let source = 0, last: { source: number; lng: number; lat: number; radius: number } | null = null;
+  const same = () => {
+    if (!last || last.source !== source) return false;
+    const c = map.getCenter(), radius = map.getZoom() < MIN_ZOOM ? 0 : viewRadius(map.getZoom());
+    if (!radius || !last.radius) return radius === last.radius;
+    return Math.hypot((c.lng - last.lng) * KX, (c.lat - last.lat) * KY) < Math.min(radius * 0.15, 200) && Math.abs(radius / last.radius - 1) < 0.25;
+  };
   const update = async () => {
+    if (same()) return;
     if (map.getZoom() >= MIN_ZOOM) { const c = map.getCenter(); await ensureGreen(c.lng, c.lat, viewRadius(map.getZoom())); }
     if (map.isMoving()) return;                        // новий рух: дерева перерахує наступний moveend
+    const c = map.getCenter();
+    last = { source, lng: c.lng, lat: c.lat, radius: map.getZoom() < MIN_ZOOM ? 0 : viewRadius(map.getZoom()) };
     const next = scatter(map, footprints());
     if (!next.length && !trees.length) return;
     trees = next;
@@ -259,8 +272,9 @@ export function initTrees(map: maplibregl.Map, footprints: () => Footprints[], r
     layersCache = [];
     rerender();
   };
-  schedule = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void update(), 250); };
-  map.on('moveend', schedule);
+  const later = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void update(), 250); };
+  schedule = () => { source++; later(); };
+  map.on('moveend', later);
   map.on('sourcedata', (e: any) => { if ((e.sourceId === 'openmaptiles' || (e.sourceId === 'dem' && map.getTerrain())) && e.isSourceLoaded && e.tile) schedule(); });
   map.on('terrain', schedule);
   schedule();
