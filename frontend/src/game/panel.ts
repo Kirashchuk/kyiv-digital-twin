@@ -55,6 +55,7 @@ function toolInfo(t: Tool) {
   return `<div class="g-info"><p>${t.note}</p>
     ${quarter ? `<div class="pills">${LAYOUTS.map((l) => btn('layout', l.title, ui.layout === l.id ? 'on' : '', l.id)).join('')}</div>` : ''}
     ${range ? `<label class="range">Поверхів: <b id="g-floors">${floors}</b><input type="range" data-set="floors" min="${range[0]}" max="${range[1]}" value="${floors}"/></label>` : ''}
+    ${t.svc && t.svc !== 'stop' ? btn('hint', 'Де найпотрібніше?', 'link') : ''}
     ${t.group === 'edit' ? '' : `<small>${t.months ? `Строк: ${t.months} міс.` : ''} ${t.src ? `Ціна: ${t.src}.` : t.cost ? 'Ціна — припущення гри.' : ''}</small>`}</div>`;
 }
 
@@ -105,7 +106,7 @@ export function hud(): string {
   return `${g.instant ? '' : `<div class="g-time">${btn('speed', ui.speed ? PAUSE : PLAY, 'g-play', ui.speed ? 0 : 1, `aria-label="${ui.speed ? 'Пауза' : 'Пустити час'}"`)}${[1, 3].map((s) => btn('speed', `×${s}`, ui.speed === s ? 'on' : '', s)).join('')}<b>${dateOf(g.month)}</b></div>
     <div title="Гроші, якими розпоряджаєтеся, і щомісячні надходження"><small>Бюджет</small><b>${money(g.money)}</b><em>+${n(g.income(), 1)}/міс</em></div>`}
     <div title="Мешканці території"><small>Мешканці</small><b>${n(g.now.people)}</b><em class="${dp > 0 ? 'up' : dp < 0 ? 'down' : ''}">${Math.round(dp) ? plus(dp) : 'без змін'}</em></div>
-    <div title="Послуги поруч, зелень, місця в садках і школах, щільність"><small>Якість життя</small><b>${n(g.now.quality, 1)}</b><em class="${q > 0.004 ? 'up' : q < -0.004 ? 'down' : ''}">${Math.abs(q) > 0.004 ? plus(q, 2) : 'без змін'}</em></div>
+    <div title="Послуги поруч, зелень, місця в садках і школах, щільність"><small>Якість життя</small><b>${n(g.now.quality, 1)}</b><em class="${q > 0.005 ? 'up' : q < -0.005 ? 'down' : ''}">${Math.abs(q) > 0.005 ? plus(q, 2) : 'без змін'}</em></div>
     ${g.instant ? `<div><small>Вартість</small><b>${money(g.projects.reduce((a, p) => a + p.cost, 0))}</b><em>рішень: ${g.projects.length}</em></div>` : `<div title="Росте, коли людям стає ближче до послуг; падає від знесення й ущільнення"><small>Довіра</small><b>${n(g.trust)}</b><em>${busy ? `будується: ${busy}` : 'зі 100'}</em></div>`}
     ${goal.length ? `<div class="g-goal" title="${esc(goal.map((x) => `${x.text}: ${x.now}`).join('\n'))}"><small>Завдання</small><b>${n(done * 100)} %</b><i style="--k:${done}"></i></div>` : ''}`;
 }
@@ -137,11 +138,11 @@ export function strip(): string {
 export function report(g: Game, place: string, win: boolean): string {
   const s = g.stars(), spent = g.projects.reduce((a, p) => a + p.cost, 0), a = g.start, b = g.now, h = g.history;
   const best = services().map((q) => ({ t: q.title, v: b.within[q.id], d: (b.within[q.id] - a.within[q.id]) * b.people })).filter((q) => Math.abs(q.d) > 20).sort((p, q) => q.d - p.d);
-  const lo = Math.min(...h.map((q) => q.quality)), hi = Math.max(...h.map((q) => q.quality), lo + 0.5), path = h.map((q, i) => `${i ? 'L' : 'M'}${((i / Math.max(1, h.length - 1)) * 300).toFixed(1)} ${(64 - ((q.quality - lo) / (hi - lo)) * 56).toFixed(1)}`).join('');
+  const lo = Math.min(...h.map((q) => q.quality)), top = Math.max(...h.map((q) => q.quality)), hi = Math.max(top, lo + 0.5), path = h.map((q, i) => `${i ? 'L' : 'M'}${((i / Math.max(1, h.length - 1)) * 300).toFixed(1)} ${(64 - ((q.quality - lo) / (hi - lo)) * 56).toFixed(1)}`).join('');
   return `<div class="g-head"><h1>${win ? `Завдання виконано: ${g.mission.title}` : `Підсумок: ${place}`}</h1>${btn('shut', '×', 'x', '', 'aria-label="Закрити"')}</div>
     ${s ? `<p class="g-stars" aria-label="Зірок: ${s} з 3">${'★'.repeat(s)}<span>${'★'.repeat(3 - s)}</span></p><p class="hint">Перша — за виконання, друга — за довіру громади від 60, третя — за чверть строку в запасі.</p>` : ''}
     <div class="g-sum"><div><small>Якість життя</small><b>${n(a.quality, 1)} → ${n(b.quality, 1)}</b></div><div><small>Мешканці</small><b>${n(a.people)} → ${n(b.people)}</b></div><div><small>${g.instant ? 'Коштувало б' : 'Витрачено'}</small><b>${money(spent)}</b></div></div>
-    ${!g.instant && h.length > 3 && Math.max(...h.map((q) => q.quality)) - lo > 0.05 ? `<svg class="g-chart" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Якість життя за час гри"><path d="${path}"/></svg><p class="hint">Якість життя, ${dateOf(h[0].month)} — ${dateOf(g.month)}: від ${n(lo, 1)} до ${n(hi, 1)}</p>` : ''}
+    ${!g.instant && h.length > 3 && top - lo > 0.05 ? `<svg class="g-chart" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Якість життя за час гри"><path d="${path}"/></svg><p class="hint">Якість життя, ${dateOf(h[0].month)} — ${dateOf(g.month)}: від ${n(lo, 1)} до ${n(top, 1)}</p>` : ''}
     ${best.length ? `<table class="g-num">${best.slice(0, 8).map((q) => `<tr><th>${q.t}</th><td>${pc(q.v)}</td><td class="${q.d > 0 ? 'up' : 'down'}">${plus(q.d)} мешк. у нормі</td></tr>`).join('')}</table>` : '<p>Відстані до послуг поки не змінилися.</p>'}
     <div class="row">${g.projects.length ? `${btn('propose', 'Подати як пропозицію', 'primary')}${btn('share', 'Скопіювати посилання')}${btn('file', 'Файл GeoJSON')}` : ''}${btn('shut', 'Грати далі')}${g.mission.goals.length ? btn('restart', 'Спочатку', 'link') : ''}</div>`;
 }

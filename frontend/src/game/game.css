@@ -12,7 +12,7 @@ body[data-tab=game] { --panel: 392px; }
 .g-tools button { display: grid; justify-items: center; align-content: start; gap: 2px; padding: 8px 2px 7px; font-size: 12px; line-height: 1.2; min-height: 74px; text-align: center; } .g-tools small { font-size: 11px; line-height: 1.2; }
 .g-tools button.on { background: var(--accent); color: #fff; } .g-tools button.on small { color: #d5e6df; }
 .g-acts button { flex: 1; padding: 6px 4px; font-size: 13px; white-space: nowrap; }
-.g-info { background: var(--wash); border-radius: 10px; padding: 8px 12px 10px; margin: 8px 0 4px; font-size: 13px; } .g-info .pills { margin: 6px 0; }
+.g-info { background: var(--wash); border-radius: 10px; padding: 8px 12px 10px; margin: 8px 0 4px; font-size: 13px; } .g-info .link { display: block; font-size: 13px; padding: 0 0 6px; } .g-info .pills { margin: 6px 0; }
 .g-goals { display: grid; gap: 8px; margin: 10px 0; padding: 12px 0; border-block: 1px solid var(--line); } .g-goals div { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 13px; }
 .g-goals i, .g-goal i { display: block; height: 6px; border-radius: 3px; background: linear-gradient(var(--accent) 0 0) 0 / calc(var(--k) * 100%) 100% no-repeat #e6e3da; } .g-goals i { grid-column: 1 / -1; } .g-goals .ok b { color: var(--accent); }
 .g-num th { width: auto; } .g-num td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 12px; }

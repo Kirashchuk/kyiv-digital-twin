@@ -1,7 +1,7 @@
 // Як гра виглядає на карті: нові будівлі тим самим шаром, що й місто (ростуть поверхами, поки будуються), крани,
 // знаки послуг, посаджені дерева; парки, двори й стежки — заливкою і лініями підкладки, тож лежать на рельєфі.
 import type { Layer } from '@deck.gl/core';
-import { IconLayer, PathLayer } from '@deck.gl/layers';
+import { IconLayer } from '@deck.gl/layers';
 import type * as maplibregl from 'maplibre-gl';
 import { heightFor, WIN } from '../appearance';
 import { BuildingLayer } from '../building-layer';
@@ -30,18 +30,21 @@ export interface Item { ring: XY[]; h: number; top: number; wall: RGB; roof: RGB
 /** Скільки проєкту вже збудовано, 0…1. */
 export const progressOf = (p: Project, now: number) => (p.done ? 1 : Math.min(0.98, Math.max(0.04, (now - p.at) / Math.max(1, p.ready - p.at))));
 
+/** Квартал будується чергами: кожен наступний будинок починають трохи пізніше. */
+const stage = (k: number, i: number, n: number) => (k >= 1 || n < 2 ? k : Math.min(0.98, Math.max(0.02, k * 1.5 - (i / (n - 1)) * 0.5)));
+
 /** Будівлі гри; paint — колір аналізу для житлових (за номером у World) або null. */
 export function itemsOf(game: Game, now: number, paint: ((home: number) => RGB | null) | null): Item[] {
   const out: Item[] = [];
   for (const p of game.projects) {
     const s = p.spec, k = progressOf(p, now);
-    const add = (ring: XY[], floors: number, look: { wall: RGB; roof: RGB; win: number }, home: number) => {
+    const add = (ring: XY[], floors: number, look: { wall: RGB; roof: RGB; win: number }, home: number, done = k) => {
       const top = heightFor(floors), c = paint ? (home >= 0 ? paint(home) : null) ?? [226, 222, 213] as RGB : null, seed = Math.floor(rnd(ring[0][0], ring[0][1]) * 255);
-      out.push({ ring, top, h: Math.max(1.2, top * k), wall: c ?? (p.done ? look.wall : CONCRETE), roof: c ?? (p.done ? look.roof : CONCRETE), style: [p.done && !c ? look.win : 0, seed, (seed * 7) % 255, 0], project: p.id, home });
+      out.push({ ring, top, h: Math.max(1.2, top * done), wall: c ?? (p.done ? look.wall : CONCRETE), roof: c ?? (p.done ? look.roof : CONCRETE), style: [p.done && !c ? look.win : 0, seed, (seed * 7) % 255, 0], project: p.id, home });
     };
     if (s.k === 'home') s.blocks.forEach((b, i) => {
       const r = Math.floor(rnd(b.ring[0][0] + 3, b.ring[0][1]) * 97) + (s.blocks.length > 1 ? p.id : 0);
-      add(b.ring, b.floors, { wall: WALLS[r % WALLS.length], roof: ROOFS[r % ROOFS.length], win: b.floors <= 3 ? WIN.house : b.floors >= 16 ? WIN.tower : WIN.modern }, p.homes[i]?.i ?? -1);
+      add(b.ring, b.floors, { wall: WALLS[r % WALLS.length], roof: ROOFS[r % ROOFS.length], win: b.floors <= 3 ? WIN.house : b.floors >= 16 ? WIN.tower : WIN.modern }, p.homes[i]?.i ?? -1, stage(k, i, s.blocks.length));
     });
     if (s.k === 'service' && toolOf(s.tool).size) add(s.ring, s.floors, LOOK[s.tool] ?? LOOK.clinic, -1);
   }
@@ -87,17 +90,21 @@ export function gameLayers(v: View, look: { night: number; haze: number[]; mater
     if (caps.length) out.push(new BuildingLayer({ ...shared, id: 'buildings-game-caps', data: caps, pickable: false, getPolygon: (q: any) => poly(q.r, base(q.d.ring) + q.d.h), getElevation: 2.6,
       getFillColor: (q: any) => q.d.roof, getRoofColor: (q: any) => [...q.d.roof, 255], getBuildingStyle: [0, 0, 0, 0] }));
   }
-  // крани над будівництвом
-  const cranes: { path: number[][]; w: number }[] = [];
+  // крани над будівництвом: щогла, стріла, противага й трос — тонкі бруски, тож кидають тінь разом із будинками
+  const cranes: { ring: XY[]; z: number; h: number }[] = [];
   for (const p of game.projects) {
     if (p.done) continue;
     const s = p.spec, floors = s.k === 'home' ? s.blocks[0].floors : s.k === 'service' && toolOf(s.tool).size ? s.floors : s.k === 'raise' ? s.floors : 0;
     if (!floors) continue;
-    const ring = s.k === 'home' ? s.blocks[0].ring : s.k === 'service' ? s.ring : null, [px, py] = ring ? ring[0] : whereOf(s), top = heightFor(floors) + 14, g = z([px, py]);
-    const a = p.id * 1.7 + now * 0.55, tip = (l: number, h: number) => [...toLL([px + Math.cos(a) * l, py + Math.sin(a) * l]), g + h];
-    cranes.push({ path: [tip(0, 0), tip(0, top)], w: 1.5 }, { path: [tip(-11, top - 2), tip(34, top - 2)], w: 1.1 }, { path: [tip(-11, top - 2), tip(0, top + 5), tip(34, top - 2)], w: 0.4 }, { path: [tip(24, top - 2), tip(24, top - 9)], w: 0.4 });
+    const k = progressOf(p, now), at: XY[] = s.k === 'home' ? s.blocks.filter((_, i, all) => i % 3 === 0 && stage(k, i, all.length) > 0.02 && stage(k, i, all.length) < 0.98).map((b) => b.ring[0]) : [s.k === 'service' ? s.ring[0] : whereOf(s)];
+    at.forEach(([px, py], i) => {
+      const top = heightFor(floors) + 14, g = z([px, py]), a = p.id * 1.7 + i * 2.3 + now * 0.55, cos = Math.cos(a), sin = Math.sin(a);
+      const bar = (x0: number, x1: number, w: number, from: number, to: number) => cranes.push({ z: g + from, h: to - from, ring: [[x0, -w], [x1, -w], [x1, w], [x0, w]].map(([x, y]): XY => [px + x * cos - y * sin, py + x * sin + y * cos]) });
+      bar(-0.8, 0.8, 0.8, 0, top); bar(-11, 34, 0.7, top - 2, top - 0.6); bar(-11, -7, 1.3, top - 4.5, top - 2); bar(23.8, 24.2, 0.2, top - 10, top - 2);
+    });
   }
-  if (cranes.length) out.push(new PathLayer({ id: 'game-cranes', data: cranes, getPath: (d: any) => d.path, getWidth: (d: any) => d.w, widthMinPixels: 1, billboard: true, getColor: [214, 146, 34, 255], pickable: false }));
+  if (cranes.length) out.push(new BuildingLayer({ ...shared, id: 'buildings-game-cranes', data: cranes, pickable: false, getPolygon: (c: any) => poly(c.ring, c.z), getElevation: (c: any) => c.h,
+    getFillColor: [232, 150, 24], getRoofColor: [240, 164, 40, 255], getBuildingStyle: [0, 0, 0, 0] }));
   if (look.realistic) {
     const trees = game.projects.flatMap((p) => (p.done && p.spec.k === 'park' ? treesOf(p.spec.ring, 9, 0.62)
       : p.done && p.spec.k === 'service' && YARD[p.spec.tool] ? treesOf(yardOf(p.spec.ring, YARD[p.spec.tool]) ?? p.spec.ring, 8, 0.4).filter((t) => !inside(toXY(t.p[0], t.p[1]), yardOf((p.spec as any).ring, 3) ?? [])) : []));
@@ -129,7 +136,7 @@ export function syncGround(map: maplibregl.Map, game: Game | null) {
   if (!map.getSource('game')) {
     if (!game?.projects.length) return;
     map.addSource('game', { type: 'geojson', data: empty });
-    const layers = map.getStyle().layers, below = layers.find((l: any) => l['source-layer'] === 'transportation')?.id, above = layers.find((l) => l.type === 'symbol')?.id;
+    const layers = map.getStyle().layers, below = layers.find((l: any) => l.source === 'streets' || l['source-layer'] === 'transportation')?.id, above = layers.find((l) => l.type === 'symbol')?.id;
     map.addLayer({ id: 'game-green', type: 'fill', source: 'game', filter: ['==', ['get', 'k'], 'green'], paint: { 'fill-color': '#b7cd97', 'fill-opacity': ['case', ['get', 'done'], 1, 0.45] } }, below);
     map.addLayer({ id: 'game-green-edge', type: 'line', source: 'game', filter: ['all', ['==', ['get', 'k'], 'green'], ['!', ['get', 'done']]], paint: { 'line-color': '#7d9a62', 'line-width': 1.5, 'line-dasharray': [3, 2] } }, below);
     const width = (m: number): any => ['interpolate', ['exponential', 2], ['zoom'], 13, 1.2, 20, m * 11];

@@ -137,6 +137,7 @@ const view: GameView = {
   },
   place: (lon, lat) => clicked(toXY(lon, lat)),
   tooltip: (info) => {
+    if (matchMedia('(hover: none)').matches) return null;      // на телефоні те саме показує картка
     if (ui.tool && !['inspect', 'demolish'].includes(ui.tool.id)) return null;
     const id = info.layer?.id === 'game-pins' ? (info.object as any)?.p.id : info.layer?.id === 'buildings-game' ? (info.object as any)?.project : null, p = id && game?.projects.find((q) => q.id === id);
     return p ? titleOf(p.spec) : id === null ? undefined : null;
@@ -150,6 +151,8 @@ const view: GameView = {
   },
 };
 
+/** Свою партію пам'ятає браузер; чужий план, відкритий за посиланням, її не затирає. */
+const keep = () => { if (game && !ui.shared) store(game, origin); };
 /** Місто змінилося: перерахувати контури, кольори, землю й показники. */
 function changed(save = true) {
   rev++;
@@ -161,7 +164,7 @@ function changed(save = true) {
   applyLens();
   refreshTrees();
   deckOf()?.render();
-  if (save && game) store(game, origin);
+  if (save) keep();
 }
 
 // ------------------------------------------------------------------ час
@@ -176,7 +179,7 @@ window.setInterval(() => {
   if (carry >= MONTH_MS) {
     carry = 0;
     const people = Math.round(game.now.people), events = game.tick(), big = events.some((e) => e.kind === 'done');
-    if (big || Math.round(game.now.people) !== people) changed(game.month % 3 === 0 || big); else if (game.month % 6 === 0) store(game, origin);
+    if (big || Math.round(game.now.people) !== people) changed(game.month % 3 === 0 || big); else if (game.month % 6 === 0) keep();
     const say = events.filter((e) => e.kind !== 'win');
     if (say.length) toast(say.slice(0, 2).map((e) => e.text).join('. '), 4200);
     if (events.some((e) => e.kind === 'win')) { ui.speed = 0; openReport(true); }
@@ -426,7 +429,7 @@ function inspect(oid: number) {
 const act: Record<string, (v: string) => void> = {
   start: begin,
   resume: () => ui.saved && resume(ui.saved),
-  menu: () => { ui.speed = 0; ui.saved = game?.projects.length ? pack(game, origin) : null; leaveGame(); game = null; ui.screen = 'missions'; ui.card = null; ui.lens = null; draw(); },
+  menu: () => { ui.speed = 0; keep(); ui.saved = stored(); ui.shared = false; leaveGame(); game = null; ui.screen = 'missions'; ui.card = null; ui.lens = null; draw(); },
   restart: () => { const id = game!.mission.id; forget(); game = null; ui.card = null; (document.getElementById('g-report') as HTMLDialogElement | null)?.close(); begin(id); },
   tool: (v) => pickTool(ui.tool?.id === v ? null : v),
   lens: (v) => { if (ui.tool?.svc) ui.auto = false; ui.lens = v || null; applyLens(); deckOf()?.render(); draw(); },
@@ -447,6 +450,18 @@ const act: Record<string, (v: string) => void> = {
   share: () => void shareLink(),
   file: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(geojson(game!), null, 1)], { type: 'application/geo+json' })); a.download = 'plan-kyiv.geojson'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   propose: () => void propose(),
+  hint: () => {
+    const t = ui.tool, w = world!, g = game!;
+    if (!t?.svc) return;
+    const s = w.service(t.svc), d = w.dist[s.id], lack: number[] = [];
+    w.each((i) => { if ((!g.district || (w.level[i] & 63) === g.district) && d[i] * 10 > w.radius(s, i)) lack.push(i); });
+    lack.sort((a, b) => w.people[b] - w.people[a]);
+    let best = 0, at: XY | null = null;
+    for (const i of lack.slice(0, 700).filter((_, k) => k % 5 === 0)) { const p: XY = [w.x[i] + 25, w.y[i]], v = w.gain(s.id, [p], g.district).into; if (v > best) { best = v; at = p; } }
+    if (!at) { toast('У цьому районі послуга вже всюди в межах норми'); return; }
+    map.flyTo({ center: toLL(at), zoom: Math.max(15.8, map.getZoom()), padding: mapPadding(), duration: 1400 });
+    toast(`Тут бракує найбільше: у норму ввійдуть до ${Math.round(best).toLocaleString('uk-UA')} мешканців`, 5000);
+  },
 };
 function pickTool(id: string | null) {
   drop(); turn = 0;
@@ -511,6 +526,8 @@ function shell() {
     if (lensNow() === 'flows') applyLens();
   });
   map.on('idle', () => { if (hook.view && ui.tool && !site) site = new Site(map); });
+  // хрестик легенди: знову звичайний вигляд міста
+  window.addEventListener('kdt:paint-cleared', () => { if (!hook.view || !lensNow()) return; ui.lens = null; ui.auto = false; homePaint = null; if (overlay) { overlay.flows = null; overlay.refresh(); } draw(); });
   window.addEventListener('keydown', (e) => {
     if (!hook.view || (e.target as HTMLElement).closest('input:not([type=range]), textarea, select, dialog')) return;
     if (e.key === 'Escape') act.cancel('');
