@@ -6,7 +6,8 @@
 #   * вигляд будівель для реалістичного режиму (tools/build_appearance.py, ≈1 хв: класи з ГІС, рельєф під будівлями,
 #     кольори з OpenStreetMap) — разом із тайлами або окремо, теж лише вручну;
 #   * супутник і доступність (tools/build_satellite.py, tools/build_access.py, ≈10 хв: кольори дахів, зелень, пішохідні відстані
-#     від кожного будинку до 13 послуг, мешканці, показники районів) — разом із тайлами або окремо, лише вручну.
+#     від кожного будинку до 13 послуг, мешканці, показники районів) — разом із тайлами або окремо, лише вручну;
+#   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) — лише вручну.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
 # На pull request — пробний запуск без коміту: перевіряє, що ГІС і Портал даних доступні з раннерів GitHub.
 name: Оновлення знімків даних
@@ -26,6 +27,10 @@ on:
         default: false
       access:
         description: "Перерахувати кольори дахів зі супутника й доступність послуг пішки (≈10 хв)"
+        type: boolean
+        default: false
+      streets:
+        description: "Перебудувати контури вулиць і розмітку (≈5 хв)"
         type: boolean
         default: false
   pull_request:
@@ -73,6 +78,11 @@ jobs:
           python -m tools.build_buildings --raw-only
           python -m tools.build_satellite
           python -m tools.build_access
+      - name: Контури вулиць
+        if: github.event_name == 'workflow_dispatch' && inputs.streets
+        run: |
+          python -m tools.build_buildings --raw-only
+          python -m tools.build_streets
       - name: Перевірка знімків
         run: python -m pytest -q
       - name: Що змінилося
