@@ -29,6 +29,7 @@ const participation = import('./ui/participation');
 const objectCard = () => import('./ui/object');
 const planner = () => import('./ui/planner');
 const dataTab = () => import('./ui/data');
+const gameMode = () => import('./game/mode');
 
 const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
 
@@ -61,10 +62,12 @@ async function boot() {
   };
   let plannerReady: Promise<typeof import('./ui/planner')> | null = null;
   const ensurePlanner = () => (plannerReady ??= planner().then((m) => { m.initPlanner(); m.initFlood(); return m; }));
+  let gameOpened = false;
   onTab((tab) => {
     if (tab === 'data') void dataTab().then((m) => m.openData());
     if (tab === 'plan' && !plannerReady) void ensurePlanner().then((m) => m.openPlan({}));
     if (tab === 'home') renderHomeIntro();
+    if (tab === 'game') { state.overlay = null; void gameMode().then((m) => m.openGame(map, () => deck)); gameOpened = true; } else if (gameOpened) void gameMode().then((m) => m.leaveGame());
     // лінії й точки попереднього розділу не тягнуться далі; пропозиція (part) лишає план перед очима
     if (tab === 'map' || tab === 'data') {
       if (state.overlay) { state.overlay = null; emit(); }
@@ -164,8 +167,9 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?game=… — місто, змінене у грі
   const q = new URLSearchParams(location.search);
+  if (q.has('game')) openTab('game');
   if (q.get('plan')) {
     const m = await ensurePlanner();
     const plan = m.planFromUrl(q);

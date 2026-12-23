@@ -1,6 +1,6 @@
 // Перемикання вкладок: бічна смуга зліва (на телефоні — знизу) і панель. Повторний дотик до активної вкладки згортає панель.
 /** object — картка об'єкта карти (зупинка, укриття): без власної кнопки, належить до «Шарів». */
-export type Tab = 'map' | 'home' | 'data' | 'plan' | 'part' | 'object';
+export type Tab = 'map' | 'home' | 'data' | 'plan' | 'part' | 'object' | 'game';
 const openers: ((t: Tab) => void)[] = [];
 export let activeTab: Tab = 'home';
 
