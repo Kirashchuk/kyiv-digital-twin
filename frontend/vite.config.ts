@@ -1,11 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
-// Версії для Service Worker: кеш застосунку скидається з кожною збіркою, кеш тайлів — лише з новим знімком будівель.
-const tilesMeta = 'public/tiles/buildings/meta.json';
-const tilesId = existsSync(tilesMeta)
-  ? String(JSON.parse(readFileSync(tilesMeta, 'utf-8')).generated_at ?? 'none').replace(/\D/g, '')
-  : 'none';
+// Версії для Service Worker: кеш застосунку скидається з кожною збіркою, кеш тайлів — лише з новими будівлями чи вулицями.
+const readJson = (path: string) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8')) : {});
+const tilesId = [readJson('public/tiles/buildings/meta.json').generated_at, readJson('public/tiles/streets.json').id]
+  .map((v) => String(v ?? 'none').replace(/\W/g, '')).join('-');
 
 export default defineConfig({
   // Статична збірка для GitHub Pages: відносні шляхи (сайт живе в підкаталозі репозиторію)

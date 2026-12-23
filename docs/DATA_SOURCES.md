@@ -28,7 +28,8 @@
 | Погода | Open-Meteo Forecast API | точка (центр Києва) | без ключа |
 | Якість повітря | Open-Meteo Air Quality API (CAMS Europe) | сітка 5×5 | модельні дані, не станції моніторингу |
 | Рельєф | Mapzen Terrarium (AWS Open Data) | | ≈30 м; для рішень потрібна ЦМР міста |
-| Підкладка | OpenFreeMap (векторні тайли OpenMapTiles з OpenStreetMap) | | без ключа; власний стиль `frontend/src/basemap.ts`: дороги з шириною в метрах за класом, тротуари, розмітка смуг, рейки й трамвай, підписи `name:uk`; ліси й парки — ще й джерело розміщення 3D-дерев (`frontend/src/trees.ts`; з 22.12.2026 дерева стоять там, де зелень видно на знімку Sentinel-2, але кожне окреме дерево умовне). © учасники OpenStreetMap, ODbL; © OpenMapTiles |
+| Контури вулиць, розмітка, переходи, мости | OpenStreetMap через Overture Maps (S3 без ключів, випуск 2026-12-16.0: `transportation/segment`, `base/infrastructure`, `base/land_use`) | 80,5 тис. ділянок доріг, 85,9 тис. пішохідних, 8,8 тис. розмічених переходів | `tools/build_streets.py`; ширина виміряна в OSM лише для ≈700 ділянок, решта типова за класом; розмітка типова. ODbL, © учасники OpenStreetMap |
+| Підкладка | OpenFreeMap (векторні тайли OpenMapTiles з OpenStreetMap) | | без ключа; власний стиль `frontend/src/basemap.ts`: дороги здалеку (зблизька — власні контури), рейки й трамвай, підписи `name:uk`; ліси й парки — ще й джерело розміщення 3D-дерев (`frontend/src/trees.ts`; з 22.12.2026 дерева стоять там, де зелень видно на знімку Sentinel-2, але кожне окреме дерево умовне). © учасники OpenStreetMap, ODbL; © OpenMapTiles |
 
 Повний перелік сервісів ГІС Києва: `https://gis.kyivcity.gov.ua/server/rest/services/KYIV_API?f=json` (ще не підключені: `Trade_api` — ярмарки, `Виборчі_округи`; з `Транспорт` — розклади метро, фунікулера й електрички). Новий шар додається в `backend/app/catalog.yaml` без коду.
 
