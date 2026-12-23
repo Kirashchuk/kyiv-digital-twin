@@ -2,6 +2,7 @@
 #   * маршрути транспорту з ГІС Києва (tools/build_routes.py, ≈10 с);
 #   * точкові шари — укриття, зупинки, метро тощо (tools/build_points.py, ≈10 с);
 #   * знімки Порталу даних Києва для статичної версії (tools/export_static.py);
+#   * таблиці відкритих даних — 21 набір порталу й ГІС (tools/build_tables.py, ≈30 с);
 #   * тайли будівель (tools/build_buildings.py, ≈5 хв) — лише вручну: архів ≈13 МБ, кожна зміна росте в історії git;
 #   * вигляд будівель для реалістичного режиму (tools/build_appearance.py, ≈1 хв: класи з ГІС, рельєф під будівлями,
 #     кольори з OpenStreetMap) — разом із тайлами або окремо, теж лише вручну;
@@ -66,6 +67,9 @@ jobs:
       - name: Знімки Порталу даних Києва
         continue-on-error: true   # Портал недоступний — маршрути все одно оновлюються
         run: python -m tools.export_static ../frontend/public/static-data
+      - name: Таблиці відкритих даних
+        continue-on-error: true   # недоступний набір лишає попередню таблицю
+        run: python -m tools.build_tables
       - name: Тайли будівель
         if: github.event_name == 'workflow_dispatch' && inputs.buildings
         run: python -m tools.build_buildings --refresh

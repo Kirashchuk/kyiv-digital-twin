@@ -135,6 +135,8 @@ async function boot() {
     refreshUi(); emit();
   });
 
+  map.on('moveend', () => { if (state.rows) void dataTab().then(() => import('./ui/tables')).then((m) => m.onMapMoved()); });
+
   refreshUi();
   initRoutesPanel();
   syncMapState(map);
@@ -167,8 +169,9 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?game=… — місто, змінене у грі
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?game=… — місто, змінене у грі
   const q = new URLSearchParams(location.search);
+  if (/^[a-z_]+$/.test(q.get('t') ?? '')) { (await dataTab()).openTableLink(q.get('t')!); openTab('data'); }
   if (q.has('game')) openTab('game');
   if (q.get('plan')) {
     const m = await ensurePlanner();

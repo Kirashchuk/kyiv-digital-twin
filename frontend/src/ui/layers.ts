@@ -46,7 +46,7 @@ export function renderLayersPanel(onToggle: (id: string, on: boolean) => void) {
   const stubs = usable.filter(isStub), real = usable.filter((l) => !isStub(l));
   root.innerHTML = `<h2>Вигляд будинків</h2><div class="views">${VIEWS.map(([id, t, d]) =>
     `<button data-view="${id}" class="${currentView() === id ? 'on' : ''}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
-    <h2>Шари</h2>${cat.domains.map((d) => {
+    <h2>Шари</h2>${[...cat.domains].sort((a, b) => Number(a.id === 'resilience') - Number(b.id === 'resilience')).map((d) => {
       const items = real.filter((l) => l.domain === d.id);
       return items.length ? `<div class="domain"><h3>${esc(d.title)}</h3>${items.map(item).join('')}</div>` : '';
     }).join('')}

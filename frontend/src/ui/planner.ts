@@ -1,7 +1,7 @@
-// «Планувальник»: де поставити нове укриття, садок чи аптеку, щоб допомогти якнайбільшій кількості людей.
+// «Планувальник»: де поставити новий садок, аптеку чи укриття, щоб допомогти якнайбільшій кількості людей.
 // Вибрати послугу → побачити, хто поза нормою → поставити точку на карті або взяти підказку → забрати обґрунтування.
 import {
-  addressOf, homeAt, KX, KY, districtNames, districtOf, fmt, latOf, loadBase, loadCity, loadDistances, loadServicePoints, loadWalk, lonOf, pct, people, plural,
+  addressOf, byGroup, homeAt, KX, KY, districtNames, districtOf, fmt, latOf, loadBase, loadCity, loadDistances, loadServicePoints, loadWalk, lonOf, pct, people, plural,
   radiusFor, radiusText,
   type Base, type City, type Points, type Service,
 } from '../access';
@@ -50,7 +50,7 @@ async function start() {
   starting ??= (async () => {
     root().innerHTML = '<p class="hint">Завантажую дані про доступність…</p>';
     [city, base, points, net] = await Promise.all([loadCity(), loadBase(), loadServicePoints(), loadWalk()]);
-    service = city.services.find((s) => s.id === 'shelter')!;
+    service = city.services.find((s) => s.id === 'kindergarten')!;
   })();
   try { await starting; } catch (e: any) { starting = null; root().innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   await select(service.id, true);
@@ -154,7 +154,7 @@ function render() {
   const place = district ? `${names[district - 1]} район` : 'Київ';
   root().innerHTML = `<h1>Де поставити новий об'єкт</h1>
     <div class="fields">
-      <label>Чого бракує<select id="pl-svc">${city.services.filter((s) => !EXCLUDED.has(s.id)).map((s) =>
+      <label>Чого бракує<select id="pl-svc">${byGroup(city.services).filter((s) => !EXCLUDED.has(s.id)).map((s) =>
         `<option value="${s.id}" ${s === service ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></label>
       <label>Де<select id="pl-dist"><option value="0">Увесь Київ</option>${names.map((n, i) =>
         `<option value="${i + 1}" ${district === i + 1 ? 'selected' : ''}>${esc(n)} район</option>`).join('')}</select></label></div>

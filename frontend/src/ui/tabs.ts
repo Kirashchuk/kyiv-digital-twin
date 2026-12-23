@@ -31,5 +31,6 @@ export function initTabs() {
 export function mapPadding() {
   const folded = document.body.classList.contains('collapsed');
   if (innerWidth <= 760) return { top: 60, right: 0, left: 0, bottom: folded ? 170 : Math.round(innerHeight * 0.56) + 58 };
-  return { top: 0, right: 0, bottom: 0, left: folded ? 0 : document.getElementById('panel')!.offsetWidth };
+  const sheet = document.body.classList.contains('sheet') ? document.getElementById('sheet')?.offsetHeight ?? 0 : 0;   // таблиця під картою
+  return { top: 0, right: 0, bottom: sheet, left: folded ? 0 : document.getElementById('panel')!.offsetWidth };
 }

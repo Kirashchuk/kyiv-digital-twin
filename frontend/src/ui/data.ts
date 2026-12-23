@@ -5,19 +5,27 @@ import { BAND, TYPE_GROUPS, hexRgb, paintFloors, paintGreen, paintNeeds, paintSe
 import { ensureRoutes, routes } from '../routes';
 import { esc, state } from '../state';
 import { bars, columns, inkOn, ramp } from './charts';
+import { closeTable, showTables } from './tables';
+import { onTab } from './tabs';
 
-const TOPICS: [string, string][] = [['access', 'Доступність'], ['safety', 'Безпека'], ['housing', 'Забудова'], ['nature', 'Довкілля'], ['transport', 'Транспорт']];
+const TOPICS: [string, string][] = [['access', 'Доступність'], ['tables', 'Таблиці'], ['transport', 'Транспорт'], ['nature', 'Довкілля'], ['housing', 'Забудова'], ['safety', 'Безпека']];
 const LACK = hexRgb(BAND.worst), GREEN = '#3f7a43', SEQ = BAND.best;
 const MONTHS = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 const DAY = ['понеділок', 'вівторок', 'середу', 'четвер', 'п’ятницю', 'суботу', 'неділю'];
 const CITY = [[30.38, 50.37], [30.69, 50.53]];
 let topic = 'access', district = '';
+let table: string | undefined;                 // таблиця з посилання ?t=…
 let city: City | null = null;
 
 const root = () => document.getElementById('tab-data')!;
 const body = () => document.getElementById('data-body')!;
 const lack = (s: Service, d?: string) => 1 - (d ? s.districts[d].within : s.within);
+
+onTab((t) => { if (t !== 'data') closeTable(); });
+
+/** Посилання на таблицю: ?t=parking. */
+export function openTableLink(id: string) { topic = 'tables'; table = id; }
 
 export async function openData() {
   if (city) { if (!state.paint) show(topic); return; }
@@ -27,12 +35,14 @@ export async function openData() {
     <div class="pills" role="tablist">${TOPICS.map(([id, t]) => `<button role="tab" data-topic="${id}">${t}</button>`).join('')}</div><div id="data-body"></div>`;
   root().querySelectorAll<HTMLElement>('[data-topic]').forEach((b) => b.addEventListener('click', () => show(b.dataset.topic!)));
   show(topic);
-  window.dispatchEvent(new CustomEvent('kdt:fit', { detail: CITY }));
+  if (topic !== 'tables') window.dispatchEvent(new CustomEvent('kdt:fit', { detail: CITY }));
 }
 
 function show(id: string) {
   topic = id;
   root().querySelectorAll<HTMLElement>('[data-topic]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.topic === id)));
+  if (id === 'tables') { void showTables(table); table = undefined; return; }
+  closeTable(true);
   ({ access, safety, housing, nature, transport } as Record<string, () => void>)[id]();
   // тема одразу на карті: місто перефарбовується за головним показником теми
   void ({ access: paintNeeds, safety: () => paintService('shelter'), housing: paintTypes, nature: paintGreen, transport: () => paintService('metro') } as Record<string, () => Promise<void>>)[id]();
