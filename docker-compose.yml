@@ -5,7 +5,9 @@ services:
     environment:
       KDT_SESSION_SECRET: ${KDT_SESSION_SECRET:-change-me-in-production}
       KDT_DEV_ALLOW_OFFICIAL: "1"          # у продуктиві вимкнути: роль посадовця лише через SSO міста
-      # KDT_KD_ISSUER / KDT_KD_CLIENT_ID — після отримання доступу до «Київ Цифровий»
+      KDT_KD_SANDBOX: "1"                  # навчальний вхід; вимикається, щойно задано KDT_KD_ISSUER і KDT_KD_CLIENT_ID
+      KDT_KD_REDIRECT_URI: http://localhost:8080/api/auth/kyiv-digital/callback
+      # KDT_UID_SECRET / KDT_DEV_LOGIN: "0" — обов'язково для справжнього запуску, див. docs/KYIV_DIGITAL_LOGIN.md
       # KDT_FORCE_STUB: "1"                # офлайн-демо без зовнішніх API
     volumes: ["twin-data:/srv/data"]
     ports: ["8000:8000"]

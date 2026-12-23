@@ -3,7 +3,7 @@
 // * Портал даних Києва (без CORS) — знімок, зроблений під час збирання сайту (ЗНІМОК);
 // * внутрішні системи КМДА — синтетичні заглушки (ЗАГЛУШКА);
 // * вхід і пропозиції мешканців — лише в localStorage цього браузера (демо).
-import type { Catalog, LayerResult, User } from '../api';
+import type { Catalog, LayerResult, Provider, User } from '../api';
 import { isPointSnapshot, loadPointSnapshot } from '../snapshots';
 
 const BASE = `${import.meta.env.BASE_URL}static-data/`;
@@ -314,6 +314,7 @@ function currentUser(): User {
   if (!t) throw new Error('401: Увійдіть, щоб виконати дію');
   return JSON.parse(b64d(t));
 }
+const session = (user: User) => ({ token: b64e(JSON.stringify(user)), user });
 const b64e = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const b64d = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
 const now = () => new Date().toISOString().slice(0, 19) + '+00:00';
@@ -385,13 +386,12 @@ export const staticApi = {
   twinObject,
   solar: async (b: any) => solar(b),
   shelterCoverage,
-  providers: async () => [
-    { id: 'kyiv_digital', title: 'Київ Цифровий', available: false, note: 'інтеграція очікує доступу до IdP міста' },
-    { id: 'dev', title: 'Тестовий вхід (заглушка)', available: true }],
-  devLogin: async (alias: string, role: string) => {
-    const user: User = { uid: b64e(alias.toLowerCase()).slice(0, 16), alias, role: role as any, provider: 'dev' };
-    return { token: b64e(JSON.stringify(user)), user };
-  },
+  providers: async (): Promise<Provider[]> => [
+    { id: 'kyiv_digital', title: 'Київ Цифровий', available: true, sandbox: true },
+    { id: 'dev', title: 'Тестовий вхід', available: true }],
+  // Сервера в цій версії немає, тож навчальний вхід — вікно на сторінці (ui/login.ts): профіль вигаданий, сесія лише в браузері
+  sandboxLogin: async (profile: string) => session({ uid: b64e(`sandbox:${profile}`).slice(0, 16), alias: `Мешканець ${profile.slice(-1)}`, role: 'resident', provider: 'kyiv_digital_sandbox', verified: false }),
+  devLogin: async (alias: string, role: string) => session({ uid: b64e(alias.toLowerCase()).slice(0, 16), alias, role: role as any, provider: 'dev', verified: false }),
   me: async () => currentUser(),
   proposals: async () => proposalsFC(),
   statuses: async () => ['подано', 'на розгляді', 'враховано', 'частково враховано', 'відхилено'],
@@ -399,7 +399,7 @@ export const staticApi = {
     const u = currentUser();
     if ((p.title ?? '').trim().length < 3 || (p.body ?? '').trim().length < 10) throw new Error('422: Назва від 3 і опис від 10 символів');
     const all = loadP();
-    const rec = { ...p, id: (all.at(-1)?.id ?? 0) + 1, author_alias: u.alias, author_uid: u.uid, created_at: now(), status: 'подано', votes: 0, voters: [],
+    const rec = { ...p, id: (all.at(-1)?.id ?? 0) + 1, author_alias: u.alias, author_uid: u.uid, author_provider: u.provider, votes_verified: 0, created_at: now(), status: 'подано', votes: 0, voters: [],
       history: [{ at: now(), status: 'подано', actor: 'мешканець', justification: null }] };
     all.push(rec); saveP(all); return rec;
   },

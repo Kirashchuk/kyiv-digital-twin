@@ -1,9 +1,9 @@
 """Модуль участі: пропозиції мешканців з простежуваним статусом розгляду.
 
-Реалізує критерій партисипативності двійника (мінітези автора, п. 5):
-мешканець бачить вхідні дані, пропонує альтернативу і може простежити,
+Мешканець бачить вхідні дані, пропонує альтернативу і може простежити,
 як місто її розглянуло (журнал статусів з обґрунтуванням).
-Персональні дані не зберігаються: лише псевдонім, який вводить сам автор.
+Персональні дані не зберігаються: лише псевдонім і знеособлений номер. Голоси людей, чию особу підтвердило місто,
+рахуються ще й окремо (votes_verified).
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS proposals (
   layers TEXT,
   author_alias TEXT,
   author_uid TEXT,
+  author_provider TEXT,
   created_at TEXT NOT NULL,
   status TEXT NOT NULL,
   votes INTEGER NOT NULL DEFAULT 0
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS proposals (
 CREATE TABLE IF NOT EXISTS proposal_votes (
   proposal_id INTEGER NOT NULL REFERENCES proposals(id),
   uid TEXT NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (proposal_id, uid)
 );
 CREATE TABLE IF NOT EXISTS proposal_events (
@@ -58,16 +60,19 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    for table, column, kind in (("proposals", "author_provider", "TEXT"), ("proposal_votes", "verified", "INTEGER NOT NULL DEFAULT 0")):
+        if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:      # база з попередньої версії
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     return conn
 
 
 def create(conn, *, title, body, category, lon, lat, scenario=None, layers=None, author_alias=None,
-           author_uid=None) -> dict:
+           author_uid=None, author_provider=None) -> dict:
     cur = conn.execute(
         "INSERT INTO proposals(title, body, category, lon, lat, scenario, layers, author_alias, author_uid,"
-        " created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        " author_provider, created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (title, body, category, lon, lat, json.dumps(scenario, ensure_ascii=False) if scenario else None,
-         json.dumps(layers or [], ensure_ascii=False), author_alias, author_uid, _now(), STATUSES[0]),
+         json.dumps(layers or [], ensure_ascii=False), author_alias, author_uid, author_provider, _now(), STATUSES[0]),
     )
     pid = cur.lastrowid
     conn.execute("INSERT INTO proposal_events(proposal_id, at, status, actor, justification) VALUES (?,?,?,?,?)",
@@ -88,10 +93,10 @@ def set_status(conn, pid: int, status: str, actor: str, justification: str) -> d
     return get(conn, pid)
 
 
-def vote(conn, pid: int, uid: str) -> dict:
+def vote(conn, pid: int, uid: str, verified: bool = False) -> dict:
     """Один голос від одного користувача (псевдонім-ідентифікатор)."""
     get(conn, pid)
-    cur = conn.execute("INSERT OR IGNORE INTO proposal_votes(proposal_id, uid) VALUES (?, ?)", (pid, uid))
+    cur = conn.execute("INSERT OR IGNORE INTO proposal_votes(proposal_id, uid, verified) VALUES (?, ?, ?)", (pid, uid, int(verified)))
     if cur.rowcount:
         conn.execute("UPDATE proposals SET votes = votes + 1 WHERE id=?", (pid,))
     conn.commit()
@@ -104,6 +109,7 @@ def get(conn, pid: int) -> dict:
         raise KeyError(pid)
     d = dict(row)
     d.pop("author_uid", None)  # не віддаємо назовні
+    d["votes_verified"] = conn.execute("SELECT COALESCE(SUM(verified), 0) FROM proposal_votes WHERE proposal_id=?", (pid,)).fetchone()[0]
     d["scenario"] = json.loads(d["scenario"]) if d["scenario"] else None
     d["layers"] = json.loads(d["layers"]) if d["layers"] else []
     d["history"] = [dict(e) for e in conn.execute(
