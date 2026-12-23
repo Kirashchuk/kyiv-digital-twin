@@ -27,6 +27,7 @@ import { daylight, sunTimestamp } from './sun';
 
 export { sunTimestamp };
 import { refreshTrees, treeLayers, type Footprints } from './trees';
+import { hook } from './game/hook';
 
 export { initTrees } from './trees';
 
@@ -254,6 +255,8 @@ function paintedData(tile: any, paint: NonNullable<typeof state.paint>) {
   return data;
 }
 
+const edited = (tile: any, data: any) => (hook.view ? hook.view.edit(tile, data) : data);
+
 /** Тайли з бінарними даними: вибір повертає індекс, тож відновлюємо GeoJSON-об'єкт для підказки й картки. */
 class BinaryTileLayer extends TileLayer<any> {
   static layerName = 'BinaryTileLayer';
@@ -321,9 +324,11 @@ export class DeckController {
     // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
+      if (hook.view?.place(e.lngLat.lng, e.lngLat.lat)) return;
       const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 }).filter((h) => h.layer?.id !== 'servicepoints');
       const row = hits.find((h) => h.layer?.id === 'tablerows');
       if (row) { window.dispatchEvent(new CustomEvent('kdt:row', { detail: row.object })); return; }
+      if (hook.view && hits[0]?.layer?.id !== 'dots') { hook.view.pick(hits); return; }
       if (hits[0]?.layer?.id === 'dots') { map.flyTo({ center: e.lngLat, zoom: 14.3, pitch: 45, duration: 1200 }); return; }
       // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
       const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
@@ -401,11 +406,15 @@ export class DeckController {
 
   /** Контури будівель показаних тайлів — щоб дерева не росли крізь будинки (trees.ts). */
   footprints(): Footprints[] {
+    return [...this.tiles().map((t: any) => {
+      const pg = t.binary.polygons;
+      return { pos: t.solid.pos, rings: pg.primitivePolygonIndices.value, count: pg.positions.value.length / pg.positions.size };
+    }), ...(hook.view?.footprints() ?? [])];
+  }
+  /** Вміст показаних тайлів будівель. */
+  tiles(minZ = 0): any[] {
     const layer: any = (this.overlay as any)._deck?.layerManager?.getLayers().find((l: any) => l.id === 'buildings');
-    return (layer?.state?.tileset?.selectedTiles ?? []).filter((t: any) => t.content?.solid).map((t: any) => {
-      const pg = t.content.binary.polygons;
-      return { pos: t.content.solid.pos, rings: pg.primitivePolygonIndices.value, count: pg.positions.value.length / pg.positions.size };
-    });
+    return (layer?.state?.tileset?.selectedTiles ?? []).filter((t: any) => t.content?.solid && t.index.z >= minZ).map((t: any) => t.content);
   }
 
   /** Новий контекст WebGL з іншим згладжуванням (тайли беруться з кешу Service Worker і PMTiles, без мережі). */
@@ -418,6 +427,8 @@ export class DeckController {
   }
 
   private tooltip(info: PickingInfo) {
+    const own = hook.view?.tooltip(info);
+    if (own !== undefined) return own ? { text: own } : null;
     if (info.layer?.id === 'dots' && info.object) return { text: dotTooltip(info.object as any) };
     if (info.layer?.id === 'servicepoints' && info.index >= 0) { const n = state.paint?.points?.name(info.index); return n ? { text: n } : null; }
     if (info.layer?.id === 'tablerows') { const n = info.object != null && state.rows?.name(info.object as number); return n ? { text: n } : null; }
@@ -488,6 +499,7 @@ export class DeckController {
       if (l) layers.push(...(Array.isArray(l) ? l : [l]));
     }
     if (realistic && state.enabled.has('buildings')) layers.push(...treeLayers());
+    if (hook.view) layers.push(...hook.view.layers({ ...this.facade(), realistic }));
     if (state.paint?.points && !dots) {
       const pt = state.paint.points;
       layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: 4.5,
@@ -506,7 +518,7 @@ export class DeckController {
 
   /** Висота землі в точці, м (0 без рельєфу): інакше точки й лінії аналізу лишалися б на рівні моря, під містом. */
   private groundRev = 0;
-  private ground = (lon: number, lat: number) => (state.terrain ? this.map.queryTerrainElevation([lon, lat]) ?? 0 : 0);
+  ground = (lon: number, lat: number) => (state.terrain ? this.map.queryTerrainElevation([lon, lat]) ?? 0 : 0);
 
   private wasDots = false;
   private labelKey = '';
@@ -606,14 +618,18 @@ export class DeckController {
    */
   private pmtiles: PMTiles | null = null;
 
-  private buildingsLayer(meta: LayerMeta) {
-    const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
+  /** Світло й матеріал фасадів: спільні для міста й нових будівель гри. */
+  private facade() {
     // Матові поверхні: стіна в тіні ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1, без відблисків пластику
     const material = { ambient: 0.75, diffuse: 0.62, shininess: 4, specularColor: [10, 10, 10] };
+    const look = currentLook(), sky = daylight(sunTimestamp(state.sunMinutes));
+    return { material, night: look === 'realistic' ? Math.round(sky.night * 20) / 20 : 0, haze: hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1) };
+  }
+
+  private buildingsLayer(meta: LayerMeta) {
+    const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
     const look = currentLook();
-    const sky = daylight(sunTimestamp(state.sunMinutes));
-    const night = look === 'realistic' ? Math.round(sky.night * 20) / 20 : 0;
-    const haze = hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1);
+    const { night, haze, material } = this.facade();
     if (state.terrain && !appearance?.ground) void loadGround().then((ok) => { if (ok) this.render(); });
     const terrainX = state.terrain && appearance?.ground ? terrainExaggeration() : 0;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
@@ -661,13 +677,13 @@ export class DeckController {
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
-      updateTriggers: { renderSubLayers: [state.paint?.key, look, night, haze[0], terrainX] },
+      updateTriggers: { renderSubLayers: [state.paint?.key, look, night, haze[0], terrainX, hook.view?.key] },
       onViewportLoad: refreshTrees,
       renderSubLayers: (props: any) => (props.data?.solid ? new BuildingLayer({
         ...props,
         id: `${props.id}-solid`,
-        data: onTerrain(props.data, state.paint ? paintedData(props.data, state.paint)
-          : look === 'realistic' ? props.data.solid.realistic : props.data.solid.analytic, terrainX),
+        data: edited(props.data, onTerrain(props.data, state.paint ? paintedData(props.data, state.paint)
+          : look === 'realistic' ? props.data.solid.realistic : props.data.solid.analytic, terrainX)),
         binary: props.data.binary,
         _normalize: false,
         // Порядок обходу кілець, з яким нормалі стін дивляться назовні: перевірено за сонцем — освітлені південні

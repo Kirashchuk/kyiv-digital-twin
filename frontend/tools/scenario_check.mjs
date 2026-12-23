@@ -1,7 +1,9 @@
 // Наскрізна перевірка головного шляху: адреса → паспорт будинку (і його сторінка для друку) → де бракує → таблиці міста →
-// підказані місця → готове обґрунтування, і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
+// підказані місця → готове обґрунтування;
+// гри (новий об'єкт і знесення змінюють показники й карту, а поза грою місто лишається справжнім);
+// і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
 //
-//   node tools/scenario_check.mjs [url] [--ci] [--shot=файл.png]
+//   node tools/scenario_check.mjs [url] [--ci] [--shot=файл.png] [--only=main|game|phone]
 //
 // --ci — без відеокарти (програмне малювання, найлегша графіка): так перевірка йде перед кожною публікацією.
 // CHROME=/шлях — інший браузер. Код виходу 1 — якщо якийсь крок не спрацював.
@@ -12,6 +14,7 @@ const args = process.argv.slice(2);
 const flag = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const ci = args.includes('--ci');
 const base = (args.find((a) => !a.startsWith('--')) ?? 'http://localhost:5173/').replace(/[?#].*$/, '');
+const only = flag('only'), part = (name) => !only || only === name;
 const software = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const b = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
@@ -41,7 +44,7 @@ const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.text
 const STEP = 60_000;
 
 // ------------------------------------------------------------------ комп'ютер: головний шлях
-{
+if (part('main')) {
   const { page, close } = await open({ viewport: ci ? { width: 1000, height: 640 } : { width: 1440, height: 900 } }, ci ? '?q=0&aa=0' : '');
 
   // 1) адреса → паспорт. Геокодер — сервер міста: якщо він мовчить, це не збій сайту, і паспорт відкривається з карти
@@ -90,8 +93,52 @@ const STEP = 60_000;
   await close();
 }
 
+// ------------------------------------------------------------------ гра: вільне будівництво
+if (part('game')) {
+  const { page, close } = await open({ viewport: { width: 1000, height: 640 } }, `${ci ? '?q=0&aa=0' : ''}#16.4/50.4115/30.6385/0/30`);     // Позняки: гра починає там, де відкрито карту
+  const hud = () => text(page, '#g-hud');
+  await page.click('#rail [data-tab=game]');
+  await page.waitForSelector('[data-act=start]', { timeout: STEP }).catch(() => {});
+  check('завдання гри', await page.locator('[data-act=start]').count() === 5);
+  await page.click('[data-act=start][data-v=free]', { timeout: STEP }).catch(() => {});
+  await page.waitForFunction(() => document.querySelector('#g-hud')?.textContent.includes('Мешканці'), null, { timeout: STEP }).catch(() => {});
+
+  // житлові будинки на екрані: частина з них історичні, їх гра не чіпає, тож беремо перший, який можна надбудувати
+  const spots = await page.evaluate(() => {
+    const { overlay } = window.__kdt.deck, { world } = window.__game, found = new Map(), { left, top } = document.getElementById('map').getBoundingClientRect();
+    for (let y = 160; y < 560; y += 25) for (let x = 520; x < 940; x += 25) {
+      const id = overlay.pickObject({ x: x - left, y: y - top, radius: 0, layerIds: ['buildings'] })?.object?.properties?.objectid;
+      if (id && world.people[id] > 40 && !found.has(id)) found.set(id, { x, y });
+    }
+    return [...found.values()];
+  });
+  const before = await hud();
+  for (const at of spots.slice(0, 5)) {
+    await page.mouse.click(at.x, at.y);
+    await page.waitForSelector('.g-card', { timeout: 5000 }).catch(() => {});
+    if (await page.locator('[data-act=raise]').count()) break;
+    await page.click('.g-card [data-act=close]', { timeout: 2000 }).catch(() => {});
+  }
+  await page.click('[data-act=raise]', { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const raised = await hud();
+  check('гра: надбудова додає мешканців', raised !== before && /\+/.test(raised), raised);
+
+  await page.click('[data-act=tool][data-v=playground]', { timeout: STEP }).catch(() => {});
+  for (let k = 0; k < 24; k++) {                         // перше вільне місце: не на вулиці й не на воді
+    if (await page.evaluate(() => window.__game.game.projects.length > 1)) break;
+    await page.mouse.click(540 + (k % 6) * 65, 200 + Math.floor(k / 6) * 90);
+    await page.waitForTimeout(150);
+  }
+  check('гра: новий об\'єкт на карті', await page.evaluate(() => window.__game.game.projects.length) === 2, await hud());
+  await page.click('#rail [data-tab=home]');
+  await page.waitForTimeout(500);
+  check('поза грою місто справжнє', await page.evaluate(() => !document.body.classList.contains('gaming') && !window.__kdt.deck.overlay._deck.layerManager.getLayers().some((l) => /-game|^game-/.test(l.id))));
+  await close();
+}
+
 // ------------------------------------------------------------------ телефон: бюджет трафіку
-{
+if (part('phone')) {
   const { page, traffic, close } = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: ci ? 1 : 3, isMobile: true, hasTouch: true }, '#15.2/50.4525/30.5165/-20/57');
   await page.waitForTimeout(6000);
   check('перше відкриття на телефоні ≤ 2,3 МБ', traffic.kb <= 2300, `${Math.round(traffic.kb)} КБ без підкладки`);

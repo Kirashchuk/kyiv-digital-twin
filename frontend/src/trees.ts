@@ -7,7 +7,7 @@ import type * as maplibregl from 'maplibre-gl';
 import { ensureGreen, greenAt } from './ground';
 import { quality } from './quality';
 
-type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean; far: boolean };
+export type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean; far: boolean };
 
 const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
 const KY = 110540;
@@ -287,6 +287,9 @@ const TREE_PROPS = {
   sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
   getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.55, diffuse: 0.62, shininess: 2, specularColor: [8, 10, 8] },
 };
+
+/** Дерева, посаджені у грі: ті самі сітки крон, що й у міста. */
+export const plantedTrees = (data: Tree[]): any => new SimpleMeshLayer({ ...TREE_PROPS, id: 'trees-game', data, mesh: BROADLEAF as any } as any);
 
 export function treeLayers(): any[] {
   if (!trees.length) return [];
