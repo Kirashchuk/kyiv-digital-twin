@@ -210,7 +210,7 @@ export class Game {
     for (const p of this.projects) {
       if (!p.done && p.ready <= this.month) {
         this.finish(p); dirty = true;
-        out.push({ kind: 'done', text: `${titleOf(p.spec)}: готово${p.into ? `, у нормі ще ${Math.round(p.into)} мешканців` : ''}`, p: whereOf(p.spec) });
+        out.push({ kind: 'done', text: `${titleOf(p.spec)}: готово${p.into ? `, у нормі ще ${folk(p.into)}` : ''}`, p: whereOf(p.spec) });
       }
       if (p.done) for (const h of p.homes) if (h.now < h.cap) {
         // у місце, де всього вистачає, люди їдуть швидше
@@ -294,6 +294,12 @@ export interface Saved { v: 1; mission: string; month: number; money: number | n
 
 const pc = (v: number) => `${(v * 100).toLocaleString('uk-UA', { maximumFractionDigits: 1 })} %`;
 const num = (v: number, d = 0) => v.toLocaleString('uk-UA', { maximumFractionDigits: d });
+const PLURAL = new Intl.PluralRules('uk');
+/** «1 мешканець», «4 231 мешканець», «2 мешканці», «5 мешканців»; words — інший відмінок чи слово. */
+export const folk = (v: number, words: [string, string, string] = ['мешканець', 'мешканці', 'мешканців']) => {
+  const c = PLURAL.select(Math.round(v));
+  return `${num(v)} ${words[c === 'one' ? 0 : c === 'few' ? 1 : 2]}`;
+};
 /** «284 млн грн», «1,2 млрд грн». */
 export const money = (m: number) => (!isFinite(m) ? 'без обмежень' : Math.abs(m) < 0.05 ? '0 грн' : Math.abs(m) >= 1000 ? `${num(m / 1000, 1)} млрд грн` : `${num(m, Math.abs(m) < 10 ? 1 : 0)} млн грн`);
 

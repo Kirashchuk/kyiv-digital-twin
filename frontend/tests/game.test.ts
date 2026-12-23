@@ -1,7 +1,7 @@
 // Гра: геометрія, місто, що змінюється, і хід партії — на справжніх даних Києва, без браузера.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capacityOf, Game, priceOf, takeOf, type Old, type Spec } from '../src/game/core.ts';
+import { folk, capacityOf, Game, priceOf, takeOf, type Old, type Spec } from '../src/game/core.ts';
 import { INCOME, MISSIONS, TOOLS, toolOf } from '../src/game/rules.ts';
 import { area, centroid, footprint, inside, inset, LAYOUTS, layOut, overlaps } from '../src/game/shapes.ts';
 import { World, type XY } from '../src/game/world.ts';
@@ -186,4 +186,8 @@ test('місії прохідні: бот ставить заклад там, д
     }
     assert.ok(g.won !== null && g.stars() >= 2, `${id}: ${JSON.stringify(g.goals())}`);
   }
+});
+
+test('числівники узгоджено з іменником', () => {
+  assert.deepEqual([1, 2, 5, 11, 4231].map((v) => folk(v).replace(/\s/g, ' ')), ['1 мешканець', '2 мешканці', '5 мешканців', '11 мешканців', '4 231 мешканець']);
 });

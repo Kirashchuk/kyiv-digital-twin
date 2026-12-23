@@ -11,7 +11,7 @@ import { state, toast } from '../state';
 import { daylight, sunTimestamp } from '../sun';
 import { refreshTrees } from '../trees';
 import { activeTab, mapPadding } from '../ui/tabs';
-import { capacityOf, Game, lengthOf, money, priceOf, takeOf, titleOf, whereOf, type Block, type Old, type Spec } from './core';
+import { folk, capacityOf, Game, lengthOf, money, priceOf, takeOf, titleOf, whereOf, type Block, type Old, type Spec } from './core';
 import { editTile, plotsOf, type Plot } from './edit';
 import { flowsAround } from './flows';
 import { setFrame, toLL, toXY } from './frame';
@@ -385,7 +385,7 @@ function commit(spec = ui.draft?.spec) {
   if (no) { toast(no); return; }
   const before = g.now, p = g.begin(spec), { cost, months } = priceOf(spec);
   if (spec.k === 'path' && p.done) { const best = city.services.map((s) => (g.now.within[s.id] - before.within[s.id]) * g.now.people).reduce((a, b) => Math.max(a, b), 0); p.into = Math.round(best); }
-  toast(g.instant ? `${titleOf(spec)}: готово${p.into ? `, у нормі ще ${p.into.toLocaleString('uk-UA')} мешканців` : ''}` : `${cost ? `Витрачено ${money(cost)}. ` : ''}${months ? `Буде готово за ${months} міс.` : 'Готово.'}`);
+  toast(g.instant ? `${titleOf(spec)}: готово${p.into ? `, у нормі ще ${folk(p.into)}` : ''}` : `${cost ? `Витрачено ${money(cost)}. ` : ''}${months ? `Буде готово за ${months} міс.` : 'Готово.'}`);
   if (!g.instant && !ui.speed && g.projects.length === 1) ui.speed = 1;                              // перше рішення запускає час
   ui.card = null; if (overlay) overlay.outline = null;
   drop();
@@ -460,7 +460,7 @@ const act: Record<string, (v: string) => void> = {
     for (const i of lack.slice(0, 700).filter((_, k) => k % 5 === 0)) { const p: XY = [w.x[i] + 25, w.y[i]], v = w.gain(s.id, [p], g.district).into; if (v > best) { best = v; at = p; } }
     if (!at) { toast('У цьому районі послуга вже всюди в межах норми'); return; }
     map.flyTo({ center: toLL(at), zoom: Math.max(15.8, map.getZoom()), padding: mapPadding(), duration: 1400 });
-    toast(`Тут бракує найбільше: у норму ввійдуть до ${Math.round(best).toLocaleString('uk-UA')} мешканців`, 5000);
+    toast(`Тут бракує найбільше: у норму ввійдуть до ${folk(best, ['мешканця', 'мешканців', 'мешканців'])}`, 5000);
   },
 };
 function pickTool(id: string | null) {

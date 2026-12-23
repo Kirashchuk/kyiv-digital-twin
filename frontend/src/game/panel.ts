@@ -1,6 +1,6 @@
 // Розмітка гри: завдання, інструменти, картка будівлі, смуга показників над картою, підказка біля курсора, звіт.
 import { esc } from '../state';
-import { capacityOf, dateOf, money, priceOf, titleOf, type Game } from './core';
+import { folk, capacityOf, dateOf, money, priceOf, titleOf, type Game } from './core';
 import { svg } from './icons';
 import { districts, game, isLine, isPlot, lensNow, LENSES, services, ui, type Draft } from './mode';
 import { MAX_DENSITY, MISSIONS, TOOLS, toolOf, type Tool } from './rules';
@@ -85,7 +85,7 @@ function cardHtml(g: Game): string {
     if (!p) return '';
     const s = p.spec, homes = p.homes.reduce((a, h) => a + h.now, 0), cap = s.k === 'home' ? s.blocks.reduce((a, b) => a + capacityOf(b), 0) : p.homes.reduce((a, h) => a + h.cap, 0);
     return `<div class="g-card"><div class="g-head"><h2>${titleOf(s)}</h2>${btn('close', '×', 'x', '', 'aria-label="Закрити"')}</div>
-      <p>${p.done ? 'Збудовано.' : `Будується, готово ${dateOf(p.ready)}.`} ${p.cost ? `Коштує місту ${money(p.cost)}.` : 'Місто не витрачає грошей.'}${cap ? ` Живе ${n(homes)} з ${n(cap)}.` : ''}${p.into ? ` Послуга тепер у нормі ще для ${n(p.into)} мешканців.` : ''}</p>
+      <p>${p.done ? 'Збудовано.' : `Будується, готово ${dateOf(p.ready)}.`} ${p.cost ? `Коштує місту ${money(p.cost)}.` : 'Місто не витрачає грошей.'}${cap ? ` Живе ${n(homes)} з ${n(cap)}.` : ''}${p.into ? ` Послуга тепер у нормі ще для ${folk(p.into, ['мешканця', 'мешканців', 'мешканців'])}.` : ''}</p>
       ${btn('remove', g.refundable(p) ? 'Скасувати й повернути гроші' : 'Прибрати', '', p.id)}</div>`;
   }
   const { old } = c, clear = priceOf({ k: 'clear', clears: [old] });
@@ -115,10 +115,10 @@ const cost = (d: Draft) => (d.spec ? priceOf(d.spec) : { cost: 0, months: 0, mov
 function facts(d: Draft): string[] {
   const p = cost(d), out: string[] = [];
   if (d.spec) out.push(p.cost ? `${money(p.cost)}${game!.instant || !p.months ? '' : `, ${p.months} міс.`}` : `Без витрат міста${game!.instant || !p.months ? '' : `, ${p.months} міс.`}`);
-  if (d.into) out.push(`Увійдуть у норму: ${n(d.into)} мешканців`); else if (d.spec?.k === 'service' && toolOf(d.spec.tool).svc) out.push('Тут послуга вже в нормі або нікого поруч');
+  if (d.into) out.push(`Увійдуть у норму: ${folk(d.into)}`); else if (d.spec?.k === 'service' && toolOf(d.spec.tool).svc) out.push('Тут послуга вже в нормі або нікого поруч');
   if (d.people) out.push(`Нових мешканців: ≈ ${n(d.people)}`);
   if (d.density) out.push(`Щільність довкола: ${n(d.density[0])} → ${n(d.density[1])} осіб/га${d.density[1] > MAX_DENSITY ? ', понад норму' : ''}`);
-  if (d.spec && 'clears' in d.spec && d.spec.clears.length) out.push(`Знести будівель: ${d.spec.clears.length}${p.moved ? `, переселити ${n(p.moved)} людей` : ''}`);
+  if (d.spec && 'clears' in d.spec && d.spec.clears.length) out.push(`Знести будівель: ${d.spec.clears.length}${p.moved ? `, переселити ${folk(p.moved, ['людину', 'людини', 'людей'])}` : ''}`);
   if (d.spec && 'green' in d.spec && d.spec.k !== 'park' && d.spec.green > 500) out.push(`Зникне зелені: ${n(d.spec.green / 1e4, 2)} га`);
   if (d.note) out.push(d.note);
   return out;
