@@ -1,5 +1,5 @@
 // Наскрізна перевірка головного шляху: адреса → паспорт будинку (і його сторінка для друку) → де бракує → таблиці міста →
-// підказані місця → готове обґрунтування;
+// підказані місця → готове обґрунтування → пілотний вхід і збережена пропозиція;
 // гри (новий об'єкт і знесення змінюють показники й карту, а поза грою місто лишається справжнім);
 // і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
 //
@@ -89,6 +89,13 @@ if (part('main')) {
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value.includes('Далі за норму')), null, { timeout: STEP }).catch(() => {});
   const body = await page.evaluate(() => [...document.querySelectorAll('textarea')].map((t) => t.value).find((v) => v.includes('Далі за норму')) ?? '');
   check('обґрунтування пропозиції', body.length > 100, body.slice(0, 160));
+
+  // 5) зберегти пропозицію: у статичній версії вхід веде через навчальне вікно з вигаданими профілями
+  await page.click('#pf-send', { timeout: STEP }).catch(() => {});
+  await page.click('dialog.login .kd', { timeout: STEP }).catch(() => {});
+  await page.click('[data-profile="test-2"]', { timeout: 10_000 }).catch(() => {});
+  await page.waitForSelector('.prop', { timeout: STEP }).catch(() => {});
+  check('пілотний вхід і збережена пропозиція', await page.locator('.prop').count() === 1 && /пілотний вхід/.test(await text(page, '#auth-box')), await text(page, '#auth-box'));
   if (flag('shot')) await page.screenshot({ path: flag('shot'), timeout: STEP });
   await close();
 }

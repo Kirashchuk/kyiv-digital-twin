@@ -10,11 +10,16 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from .auth import PROVIDERS, User, current_user, issue_token, require_official
+from . import oidc, sandbox_idp
+from .auth import DEV, SECRET, User, city_user, current_user, dev_enabled, issue_token, require_official, verify_token
 from .config import settings
 from .connectors.base import FetchContext
 from .connectors.registry import connector_for, get_layer, load_catalog
@@ -24,6 +29,7 @@ from .simulations.solar import SolarParams, solar_potential
 from .twin.enrich import enrich
 
 logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
 app = FastAPI(title="Цифровий двійник Києва — API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"], allow_headers=["*"])
 
@@ -161,28 +167,82 @@ class DevLoginIn(BaseModel):
     role: str = Field("resident", pattern="^(resident|official)$")
 
 
+app.include_router(sandbox_idp.router)
+city = oidc.Client(transport=httpx.ASGITransport(app=app))      # навчальний сервер — у цьому ж процесі, без мережі
+FLOW, HANDOVER = "kdt_flow", "kdt_session"                      # cookie: стан входу до повернення; готова сесія на одну хвилину
+
+
 @app.get("/api/auth/providers")
 async def auth_providers():
-    kd = PROVIDERS["kyiv_digital"]
-    return [{"id": "kyiv_digital", "title": "Київ Цифровий", "available": kd.configured,
-             "note": None if kd.configured else "інтеграція очікує доступу до IdP міста"},
-            {"id": "dev", "title": "Тестовий вхід (заглушка)", "available": True}]
+    cfg = oidc.config()
+    out = [{"id": "kyiv_digital", "title": "Київ Цифровий", "available": cfg is not None, "sandbox": bool(cfg and cfg.sandbox),
+            "note": None if cfg else "Місто ще не надало доступу до свого сервера входу."}]
+    return out + ([{"id": "dev", "title": "Тестовий вхід", "available": True}] if dev_enabled() else [])
 
 
 @app.post("/api/auth/dev/login")
 async def auth_dev_login(body: DevLoginIn):
-    user = PROVIDERS["dev"].login(body.alias, body.role)  # type: ignore[arg-type]
-    return {"token": issue_token(user), "user": user.__dict__}
+    if not dev_enabled():
+        raise HTTPException(404)
+    user = DEV.login(body.alias, body.role)  # type: ignore[arg-type]
+    return {"token": issue_token(user), "user": user.public()}
 
 
-@app.get("/api/auth/kyiv-digital/authorize")
-async def auth_kd_authorize(state: str, code_challenge: str):
-    return {"url": PROVIDERS["kyiv_digital"].authorize_url(state, code_challenge)}
+def _cookie(res: Response, name: str, value: str, ttl: int, path: str, secure: bool) -> None:
+    res.set_cookie(name, value, max_age=ttl, path=path, httponly=True, samesite="lax", secure=secure)
+
+
+@app.get("/api/auth/kyiv-digital/login")
+async def auth_kd_login(back: str = "/"):
+    """Починає вхід: перенаправляє на сторінку постачальника. back — куди повернути людину на сайті."""
+    cfg = oidc.config()
+    if cfg is None:
+        raise HTTPException(501, "Вхід через «Київ Цифровий» не налаштовано (KDT_KD_ISSUER, KDT_KD_CLIENT_ID або KDT_KD_SANDBOX=1)")
+    back = oidc.safe_back(back)
+    try:
+        url, flow = await city.start(cfg, back)
+    except oidc.OidcError as exc:
+        log.warning("вхід через «Київ Цифровий»: %s", exc)
+        return RedirectResponse(oidc.with_result(back, exc.code), 303)
+    res = RedirectResponse(url, 303)
+    _cookie(res, FLOW, oidc.seal(flow, SECRET), oidc.FLOW_TTL_S, "/api/auth/kyiv-digital", urlsplit(cfg.redirect_uri).scheme == "https")
+    return res
+
+
+@app.get("/api/auth/kyiv-digital/callback")
+async def auth_kd_callback(code: str | None = None, state: str | None = None, error: str | None = None, kdt_flow: str | None = Cookie(None)):
+    """Сюди постачальник повертає людину. Токен сесії в адресу не потрапляє: він чекає в HttpOnly-cookie."""
+    cfg, back = oidc.config(), "/"
+    if cfg is None:
+        raise HTTPException(501)
+    secure = urlsplit(cfg.redirect_uri).scheme == "https"
+    try:
+        flow = oidc.unseal(kdt_flow, SECRET)
+        back = flow["back"]
+        user = city_user(await city.finish(cfg, flow, code=code, state=state, error=error), cfg.sandbox)
+    except oidc.OidcError as exc:
+        log.warning("вхід через «Київ Цифровий»: %s", exc)
+        res = RedirectResponse(oidc.with_result(back, exc.code), 303)
+    else:
+        res = RedirectResponse(oidc.with_result(back, "ok"), 303)
+        _cookie(res, HANDOVER, issue_token(user), 60, "/api/auth/session", secure)
+    res.delete_cookie(FLOW, path="/api/auth/kyiv-digital")
+    return res
+
+
+@app.post("/api/auth/session")
+async def auth_session(res: Response, kdt_session: str | None = Cookie(None)):
+    """Віддає сторінці сесію після входу через місто; cookie діє один раз."""
+    if not kdt_session:
+        raise HTTPException(401, "Вхід не завершено")
+    user = verify_token(kdt_session)
+    res.delete_cookie(HANDOVER, path="/api/auth/session")
+    return {"token": kdt_session, "user": user.public()}
 
 
 @app.get("/api/auth/me")
 async def auth_me(user: User = Depends(current_user)):
-    return user.__dict__
+    return user.public()
 
 
 # ----------------------------------------------------------------- участь мешканців
@@ -211,14 +271,15 @@ async def proposals_list():
 @app.post("/api/proposals")
 async def proposals_create(p: ProposalIn, user: User = Depends(current_user)):
     with store.connect() as conn:
-        return store.create(conn, **p.model_dump(), author_alias=user.alias, author_uid=user.uid)
+        return store.create(conn, **p.model_dump(), author_alias=user.alias, author_uid=user.uid,
+                            author_provider=user.provider)
 
 
 @app.post("/api/proposals/{pid}/vote")
 async def proposals_vote(pid: int, user: User = Depends(current_user)):
     with store.connect() as conn:
         try:
-            return store.vote(conn, pid, user.uid)
+            return store.vote(conn, pid, user.uid, user.verified)
         except KeyError as exc:
             raise HTTPException(404) from exc
 

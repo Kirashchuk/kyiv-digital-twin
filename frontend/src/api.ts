@@ -20,7 +20,9 @@ export interface LayerResult<T = any> {
   source_url: string | null; fetched_at: string; feature_count: number | null; error: string | null; data: T;
 }
 export interface Address { label: string; district: string | null; full: string; lon: number; lat: number }
-export interface User { uid: string; alias: string; role: 'resident' | 'official'; provider: string }
+export interface User { uid: string; alias: string; role: 'resident' | 'official'; provider: string; verified: boolean }
+/** sandbox — навчальний сервер замість справжнього «Київ Цифровий». */
+export interface Provider { id: 'kyiv_digital' | 'dev'; title: string; available: boolean; sandbox?: boolean; note?: string | null }
 
 const TOKEN_KEY = 'kdt.token';
 export const auth = {
@@ -54,9 +56,13 @@ const serverApi = {
   solar: (body: any) => req<any>('/api/simulations/solar', { method: 'POST', body: JSON.stringify(body) }),
   shelterCoverage: (bbox: number[], threshold: number) =>
     req<any>(`/api/simulations/shelter-coverage?bbox=${bbox.join(',')}&threshold_m=${threshold}`),
-  providers: () => req<any[]>('/api/auth/providers'),
+  providers: () => req<Provider[]>('/api/auth/providers'),
+  /** Сесія після повернення зі сторінки входу міста (?login=ok): сервер віддає її один раз. */
+  session: () => req<{ token: string; user: User }>('/api/auth/session', { method: 'POST' }),
   devLogin: (alias: string, role: string) =>
     req<{ token: string; user: User }>('/api/auth/dev/login', { method: 'POST', body: JSON.stringify({ alias, role }) }),
+  /** Лише для статичної версії: на сервері навчальний вхід іде справжнім шляхом (backend/app/sandbox_idp.py). */
+  sandboxLogin: (_profile: string): Promise<{ token: string; user: User }> => Promise.reject(new Error('Навчальний вхід — через сервер')),
   me: () => req<User>('/api/auth/me'),
   proposals: () => req<any>('/api/proposals'),
   statuses: () => req<string[]>('/api/proposals/statuses'),

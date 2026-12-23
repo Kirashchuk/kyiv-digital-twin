@@ -21,7 +21,7 @@
  │  twin/enrich  → TwinObject: атрибути · стан · зв'язки ·       │
  │                 обмеження · походження кожного поля           │
  │  simulations  → сонячний потенціал, покриття укриттями        │
- │  auth         → «Київ Цифровий» (OIDC, каркас) / dev-заглушка │
+ │  auth         → «Київ Цифровий» (OIDC) / навчальний / dev     │
  │  cache        → TTL у пам'яті (фаза 2: Redis)                 │
  └───────────────────────────────────────────────────────────────┘
 ```
@@ -45,7 +45,7 @@
 | POST | `/api/twin/object` | картка об'єкта (TwinObject) |
 | POST | `/api/simulations/solar` | сонячний потенціал даху |
 | GET | `/api/simulations/shelter-coverage?bbox=&threshold_m=` | будівлі поза радіусом укриття |
-| GET | `/api/auth/providers` · POST `/api/auth/dev/login` · GET `/api/auth/kyiv-digital/authorize` · GET `/api/auth/me` | автентифікація |
+| GET | `/api/auth/providers` · GET `/api/auth/kyiv-digital/login?back=` · GET `/api/auth/kyiv-digital/callback` · POST `/api/auth/session` · GET `/api/auth/me` · POST `/api/auth/dev/login` | вхід ([KYIV_DIGITAL_LOGIN.md](KYIV_DIGITAL_LOGIN.md)) |
 | GET/POST | `/api/proposals` · POST `/api/proposals/{id}/vote` · POST `/api/proposals/{id}/decision` | участь |
 
 Інтерактивна документація: `http://localhost:8000/docs`.
@@ -53,5 +53,6 @@
 ## Безпека й дані
 
 * Сесійний токен підписано HMAC (`KDT_SESSION_SECRET`); у продуктиві — короткоживучі токени від IdP міста.
-* Роль `official` у dev-заглушці доступна для демонстрації; у продуктиві — лише через SSO КМДА (`KDT_DEV_ALLOW_OFFICIAL=0`).
+* Вхід через місто: код з PKCE, `state` і `nonce` у підписаному HttpOnly-cookie, перевірка підпису `id_token`; токен сесії в адресу сторінки не потрапляє.
+* Тестовий вхід за псевдонімом і роль `official` у ньому — для демонстрації; у продуктиві вимкнути (`KDT_DEV_LOGIN=0`).
 * Один голос на користувача за пропозицію; ідентифікатор користувача назовні не віддається.

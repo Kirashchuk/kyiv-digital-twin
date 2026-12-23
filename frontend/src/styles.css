@@ -129,7 +129,8 @@ body.sheet #legend { display: none; } body.sheet #light { bottom: calc(max(40vh,
 /* участь */
 .prop { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 14px; margin: 10px 0; } .prop-head { display: flex; justify-content: space-between; gap: 10px; } .pre { white-space: pre-line; }
 .st { font-size: 12.5px; color: var(--muted); white-space: nowrap; } .st-враховано { color: var(--within); } .st-відхилено { color: var(--lack); } .form { border-block: 1px solid var(--line); padding-bottom: 8px; margin: 14px 0; } .form h2 { margin-top: 14px; }
-dialog { border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); max-width: 760px; width: 92vw; padding: 18px 22px; box-shadow: 0 20px 60px rgba(28,35,33,.3); } dialog.login { max-width: 400px; } dialog::backdrop { background: rgba(28,35,33,.35); }
+dialog { border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); max-width: 760px; width: 92vw; padding: 18px 22px; box-shadow: 0 20px 60px rgba(28,35,33,.3); } dialog.login { max-width: 400px; } .login h2 { margin-top: 0; font-size: 19px; } .login .kd, .login .who { width: 100%; padding: 11px; } .login .who { margin: 4px 0; } .login details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; } .login summary { cursor: pointer; } .note { background: var(--lack-soft, #faece3); border-radius: 10px; padding: 9px 12px; font-size: 14px; }
+.proof { display: inline-block; border: 1px solid var(--within); color: var(--within); border-radius: 9px; padding: 0 7px; font-size: 12px; } .proof.test { border-color: var(--line); color: var(--muted); } dialog::backdrop { background: rgba(28,35,33,.35); }
 
 /* поверх карти */
 .chip { position: absolute; top: 14px; right: 14px; z-index: 2; background: var(--paper); border-radius: 9px; padding: 6px 11px; box-shadow: var(--shadow); font-size: 13px; } #air-alert { top: 54px; } .chip.alert { background: var(--lack); color: #fff; }
@@ -154,7 +155,7 @@ dialog { border: 0; border-radius: 14px; background: var(--paper); color: var(--
 /* телефон: розділи знизу, панель — аркуш на пів екрана */
 @media (max-width: 760px) {
   :root { --rail: 0px; --nav: 58px; } #map { inset: 0; }
-  #rail { inset: auto 0 0 0; width: auto; height: calc(var(--nav) + env(safe-area-inset-bottom)); flex-direction: row; padding: 0 2px; border: 0; border-top: 1px solid var(--line); } #rail button { flex: 1; padding: 7px 0; font-size: 10.5px; align-content: start; } #rail button[aria-selected=true]::before { left: 20%; right: 20%; top: 0; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
+  #rail { inset: auto 0 0 0; width: auto; height: calc(var(--nav) + env(safe-area-inset-bottom)); flex-direction: row; padding: 0 2px; border: 0; border-top: 1px solid var(--line); } #rail button { flex: 1 1 auto; min-width: 48px; white-space: nowrap; padding: 7px 0; font-size: 10.5px; align-content: start; } #rail button[aria-selected=true]::before { left: 20%; right: 20%; top: 0; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
   #panel, body[data-tab=data] #panel { left: 0; right: 0; width: auto; top: auto; bottom: calc(var(--nav) + env(safe-area-inset-bottom)); height: 56dvh; border-radius: 16px 16px 0 0; border: 0; box-shadow: 0 -6px 24px rgba(28,35,33,.16); }
   #panel > header { padding: 10px 14px; } #panel-body { padding: 4px 14px 20px; } #panel-toggle svg { transform: rotate(-90deg); }
   .collapsed #panel, .collapsed[data-tab=data] #panel { height: auto; width: auto; left: 0; top: auto; border: 0; border-radius: 16px 16px 0 0; } .collapsed #panel-toggle svg { transform: rotate(90deg); }

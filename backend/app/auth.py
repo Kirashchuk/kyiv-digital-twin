@@ -1,13 +1,11 @@
 """Автентифікація мешканців і посадовців.
 
-Цільова схема: вхід через «Київ Цифровий» (OAuth 2.0 / OpenID Connect,
-authorization code + PKCE). Поки договору й облікових даних клієнта немає,
-працює провайдер-заглушка `dev`, який видає підписаний токен сесії за
-введеним псевдонімом. Інтерфейс провайдера однаковий, тож заміна заглушки
-на реальну інтеграцію торкається лише цього файлу і змінних середовища.
+* `kyiv_digital` — вхід через «Київ Цифровий» за OpenID Connect (app/oidc.py). Поки місто не видало доступу, той самий
+  шлях проходить через навчальний сервер із вигаданими профілями: провайдер `kyiv_digital_sandbox`.
+* `dev` — тестовий вхід за псевдонімом; вимикається змінною KDT_DEV_LOGIN=0.
 
-Платформа не зберігає ПІБ, телефон чи РНОКПП: лише псевдонімізований
-ідентифікатор (HMAC від `sub` провайдера) та роль.
+Платформа не зберігає ПІБ, телефон чи РНОКПП: лише псевдонімізований ідентифікатор (HMAC від `sub` провайдера) та роль.
+Роль посадовця через вхід мешканця не видається.
 """
 from __future__ import annotations
 
@@ -18,7 +16,7 @@ import json
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 from fastapi import Depends, Header, HTTPException
@@ -27,13 +25,8 @@ Role = Literal["resident", "official"]
 SECRET = os.getenv("KDT_SESSION_SECRET") or secrets.token_hex(32)  # у продуктиві — обов'язково зі змінної
 SESSION_TTL_S = 12 * 3600
 
-# Налаштування майбутньої інтеграції з «Київ Цифровий» (OIDC). Значення видає КМДА / КП «ГІОЦ».
-KYIV_DIGITAL = {
-    "issuer": os.getenv("KDT_KD_ISSUER"),            # напр. https://<id-провайдер Києва>
-    "client_id": os.getenv("KDT_KD_CLIENT_ID"),
-    "redirect_uri": os.getenv("KDT_KD_REDIRECT_URI", "http://localhost:5173/auth/callback"),
-    "scopes": "openid",                               # мінімум: лише стабільний ідентифікатор
-}
+# Ключ знеособлення окремо від ключа сесій: сесійний можна міняти, а зміна цього перетворила б людей на «нових» і дала їм ще один голос
+UID_SECRET = os.getenv("KDT_UID_SECRET") or SECRET
 
 
 @dataclass
@@ -42,6 +35,14 @@ class User:
     alias: str
     role: Role
     provider: str
+
+    @property
+    def verified(self) -> bool:
+        """Особу підтвердило місто: за профілем стоїть одна людина."""
+        return self.provider == "kyiv_digital"
+
+    def public(self) -> dict:
+        return {**asdict(self), "verified": self.verified}
 
 
 def _b64(data: bytes) -> str:
@@ -53,7 +54,7 @@ def _unb64(s: str) -> bytes:
 
 
 def pseudonymize(provider: str, sub: str) -> str:
-    return hmac.new(SECRET.encode(), f"{provider}:{sub}".encode(), hashlib.sha256).hexdigest()[:16]
+    return hmac.new(UID_SECRET.encode(), f"{provider}:{sub}".encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def issue_token(user: User) -> str:
@@ -79,7 +80,7 @@ def verify_token(token: str) -> User:
 
 # ------------------------------------------------------------------ провайдери
 class DevStubProvider:
-    """Заглушка: вхід за псевдонімом. Роль official — лише якщо ввімкнено KDT_DEV_ALLOW_OFFICIAL=1."""
+    """Тестовий вхід за псевдонімом. Роль official — лише якщо ввімкнено KDT_DEV_ALLOW_OFFICIAL=1."""
 
     name = "dev"
 
@@ -90,33 +91,18 @@ class DevStubProvider:
                     provider=self.name)
 
 
-class KyivDigitalProvider:
-    """Каркас OIDC-інтеграції з «Київ Цифровий». Потрібні issuer і client_id від міста."""
-
-    name = "kyiv_digital"
-
-    @property
-    def configured(self) -> bool:
-        return bool(KYIV_DIGITAL["issuer"] and KYIV_DIGITAL["client_id"])
-
-    def authorize_url(self, state: str, code_challenge: str) -> str:
-        if not self.configured:
-            raise HTTPException(501, "Інтеграцію з «Київ Цифровий» ще не налаштовано (потрібні KDT_KD_ISSUER, KDT_KD_CLIENT_ID)")
-        from urllib.parse import urlencode
-
-        q = urlencode({"response_type": "code", "client_id": KYIV_DIGITAL["client_id"],
-                       "redirect_uri": KYIV_DIGITAL["redirect_uri"], "scope": KYIV_DIGITAL["scopes"],
-                       "state": state, "code_challenge": code_challenge, "code_challenge_method": "S256"})
-        return f"{KYIV_DIGITAL['issuer'].rstrip('/')}/authorize?{q}"
-
-    async def exchange(self, code: str, code_verifier: str) -> User:  # pragma: no cover — потребує реального IdP
-        # 1) POST {issuer}/token (code, code_verifier, client_id, redirect_uri)
-        # 2) перевірити id_token (JWKS з {issuer}/.well-known/openid-configuration)
-        # 3) User(uid=pseudonymize(self.name, claims["sub"]), alias=<обраний мешканцем>, role="resident")
-        raise HTTPException(501, "Обмін коду на токен буде реалізовано після отримання доступу до IdP «Київ Цифровий»")
+def city_user(sub: str, sandbox: bool) -> User:
+    """Мешканець після входу через місто. Ім'я не запитуємо, тож підпис — короткий номер."""
+    provider = "kyiv_digital_sandbox" if sandbox else "kyiv_digital"
+    uid = pseudonymize(provider, sub)
+    return User(uid=uid, alias=f"Мешканець {uid[:4].upper()}", role="resident", provider=provider)
 
 
-PROVIDERS = {"dev": DevStubProvider(), "kyiv_digital": KyivDigitalProvider()}
+def dev_enabled() -> bool:
+    return os.getenv("KDT_DEV_LOGIN", "1") == "1"
+
+
+DEV = DevStubProvider()
 
 
 # ------------------------------------------------------------------ залежності FastAPI

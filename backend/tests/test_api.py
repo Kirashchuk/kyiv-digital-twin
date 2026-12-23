@@ -169,9 +169,3 @@ def test_live_shelters(monkeypatch):
     from app.connectors.registry import connector_for
     res = asyncio.run(connector_for("shelters").fetch(FetchContext()))
     assert res.mode_used == "live" and len(res.data["features"]) > 1000
-
-
-def test_kyiv_digital_not_configured(client):
-    prov = {p["id"]: p for p in client.get("/api/auth/providers").json()}
-    assert prov["kyiv_digital"]["available"] is False
-    assert client.get("/api/auth/kyiv-digital/authorize", params={"state": "s", "code_challenge": "c"}).status_code == 501
