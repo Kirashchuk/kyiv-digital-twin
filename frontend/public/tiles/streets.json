@@ -1,0 +1,19 @@
+{
+ "id": "bc64e7413a38",
+ "source": "OpenStreetMap через Overture Maps 2026-12-16.0",
+ "tiles": {
+  "streets.pmtiles": {
+   "tiles": 3824,
+   "mb": 11.0,
+   "max_tile_kb": 23
+  },
+  "street-marks.pmtiles": {
+   "tiles": 4535,
+   "mb": 2.2,
+   "max_tile_kb": 5
+  }
+ },
+ "roads": 80508,
+ "crossings": 8801,
+ "measured_width": 667
+}

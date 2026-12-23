@@ -6,6 +6,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
 maplibregl.setWorkerUrl(workerUrl);
+// Тайли вулиць лежать одним архівом PMTiles; бібліотека вантажиться з першим таким тайлом, а не на старті.
+let archives: Promise<InstanceType<typeof import('pmtiles').Protocol>> | null = null;
+maplibregl.addProtocol('pmtiles', async (params, abort) => {
+  archives ??= import('pmtiles').then(({ Protocol }) => new Protocol());
+  return (await archives).tile(params, abort);
+});
 import { pixelRatio, quality } from './quality';
 import { state, terrainExaggeration } from './state';
 import { applyLook, buildStyle } from './basemap';
