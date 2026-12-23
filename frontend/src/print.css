@@ -1,0 +1,24 @@
+/* Паспорт на одну сторінку: перегляд на екрані й друк на A4. Розміри в мм, щоб екран і папір збігалися. */
+#print { position: fixed; inset: 0; z-index: 30; background: #cfd3cb; overflow: auto; }
+.p-bar { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: center; padding: 10px 18px; background: var(--paper); border-bottom: 1px solid var(--line); } .p-bar b { margin-right: auto; }
+.a4 { width: 210mm; height: 297mm; margin: 18px auto; padding: 11mm 12mm 9mm; background: #fff; color: #1c2321; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 4mm; font-size: 9.2pt; line-height: 1.35; overflow: hidden; }
+.a4 h1 { font-size: 19pt; margin: 0 0 1mm; } .a4 h2 { font-size: 10pt; margin: 0 0 1mm; } .a4 p { margin: 0; } .a4 .muted { color: #56605b; }
+.a4 > :not(.p-map) { flex-shrink: 0; }
+.a4 > header { display: flex; justify-content: space-between; gap: 8mm; align-items: flex-start; } .a4 .kicker { font-size: 8.5pt; color: #56605b; margin-bottom: 1.5mm; }
+.a4 .qr { width: 25mm; height: 25mm; margin: -2mm -2mm 0 0; } .a4 .score { grid-template-columns: auto 1fr; margin: 3mm 0 0; gap: 1mm 3mm; } .a4 .score > b { font-size: 24pt; }
+.a4 .pips { width: 86mm; margin-top: 1mm; } .a4 .pips i { height: 2mm; }
+.p-map { position: relative; flex: 0 1 84mm; min-height: 48mm; border-radius: 2mm; overflow: hidden; background: #e8e6df; display: grid; place-items: center; color: #56605b; } .p-map img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.a4 table { font-size: 8.8pt; } .a4 th, .a4 td { padding: 1.05mm 0; vertical-align: middle; border-color: #dcd9d0; } .a4 thead th { color: #56605b; font-weight: 600; padding-top: 0; } .a4 th { width: auto; }
+.p-needs { table-layout: fixed; } .p-needs th:nth-child(1) { width: 40%; } .p-needs th:nth-child(2) { width: 17%; } .p-needs th:nth-child(3) { width: 9%; } .p-needs th:nth-child(4) { width: 14%; }
+.p-needs td:first-child { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .p-needs td:first-child span { font-weight: 400; color: #56605b; } .p-needs .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 4mm; } .p-needs .bad { color: #b23f16; font-weight: 600; }
+.p-needs .svc-bar { width: 22mm; margin: 0 0 0 4mm; height: 1.4mm; } .p-needs .svc-bar u { width: .5mm; top: -.8mm; bottom: -.8mm; }
+.p-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; } .p-two th { color: #56605b; padding-right: 3mm; width: 36%; vertical-align: top; } .p-two td { vertical-align: top; }
+.a4 > footer { margin-top: auto; border-top: 1px solid #dcd9d0; padding-top: 2mm; font-size: 7.4pt; color: #56605b; }
+@media (max-width: 560px) { .p-bar { padding: 8px 12px; } .p-bar b { display: none; } .p-bar .primary { flex: 1; } .a4 { margin: 8px auto; } }
+@page { size: A4 portrait; margin: 0; }
+@media print {
+  html, body { overflow: visible; height: auto; background: #fff; }
+  body.printing > :not(#print) { display: none !important; }
+  #print { position: static; overflow: visible; background: none; } .p-bar { display: none; }
+  .a4 { margin: 0; box-shadow: none; zoom: 1 !important; break-after: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

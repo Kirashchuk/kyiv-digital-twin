@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { openData } from './open-data.plugin.ts';
 
 // Версії для Service Worker: кеш застосунку скидається з кожною збіркою, кеш тайлів — лише з новими будівлями чи вулицями.
 const readJson = (path: string) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8')) : {});
@@ -9,6 +10,7 @@ const tilesId = [readJson('public/tiles/buildings/meta.json').generated_at, read
 export default defineConfig({
   // Статична збірка для GitHub Pages: відносні шляхи (сайт живе в підкаталозі репозиторію)
   base: process.env.VITE_STATIC === '1' ? './' : '/',
+  plugins: [openData()],
   define: {
     __BUILD_ID__: JSON.stringify(Date.now().toString(36)),
     __TILES_ID__: JSON.stringify(tilesId),

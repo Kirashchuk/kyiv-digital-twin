@@ -151,6 +151,9 @@ export const metres = (aLon: number, aLat: number, bLon: number, bLat: number) =
 
 export const lonOf = (b: Base, c: City, oid: number) => c.bbox[0] + (b.x[oid] / 65535) * (c.bbox[2] - c.bbox[0]);
 export const latOf = (b: Base, c: City, oid: number) => c.bbox[1] + (b.y[oid] / 65535) * (c.bbox[3] - c.bbox[1]);
+/** Порядок потреб на екрані: від щоденного до надзвичайного. У файлах порядок свій (city.services), від нього залежить формат. */
+const GROUPS = ['Щоденне життя', 'Транспорт', 'Двір і довкілля', 'Безпека'];
+export const byGroup = (s: Service[]) => [...s].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 export const districtNames = (c: City) => Object.keys(c.districts);     // порядок = номер району − 1
 // байт «район»: номер району, біт 64 — від 3 поверхів, біт 128 — від 6
 export const districtOf = (b: Base, oid: number) => b.district[oid] & 63;

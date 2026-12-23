@@ -1,5 +1,5 @@
-// Наскрізна перевірка головного шляху: адреса → паспорт будинку → де бракує → підказані місця → готове обґрунтування,
-// і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
+// Наскрізна перевірка головного шляху: адреса → паспорт будинку (і його сторінка для друку) → де бракує → таблиці міста →
+// підказані місця → готове обґрунтування, і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
 //
 //   node tools/scenario_check.mjs [url] [--ci] [--shot=файл.png]
 //
@@ -57,13 +57,27 @@ const STEP = 60_000;
   await page.click('#b-lines', { timeout: STEP }).catch(() => {});
   const ways = await page.waitForFunction(() => window.__kdt.state.overlay?.lines.filter((l) => l.path.length > 2).length, null, { timeout: STEP }).then((h) => h.jsonValue(), () => 0);
   check('шляхи пішохідною мережею', ways > 0, `${ways}`);
+  await page.click('#b-print', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#p-go:not([disabled])', { timeout: STEP }).catch(() => {});
+  const sheet = await page.evaluate(() => { const a = document.querySelector('.a4'); return a && { over: a.scrollHeight - a.clientHeight, rows: a.querySelectorAll('.p-needs tbody tr').length, map: !!a.querySelector('.p-map img'), qr: !!a.querySelector('.qr') }; });
+  check('паспорт на одну сторінку', !!sheet && sheet.over <= 0 && sheet.rows === 13 && sheet.map && sheet.qr, JSON.stringify(sheet));
+  await page.click('#p-close', { timeout: STEP }).catch(() => {});
 
   // 2) дані: райони × послуги
   await page.click('#rail [data-tab=data]');
   await page.waitForSelector('[data-cell]', { timeout: STEP }).catch(() => {});
   check('матриця районів', await page.locator('[data-cell]').count() === 130);
 
-  // 3) планувальник: п'ять місць і обґрунтування
+  // 3) таблиці міста: відкрити, знайти, побачити на карті
+  await page.click('[data-topic=tables]', { timeout: STEP }).catch(() => {});
+  await page.click('[data-table=culture]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#sheet tbody tr', { timeout: STEP }).catch(() => {});
+  const all = await page.evaluate(() => window.__kdt.state.rows?.at.length ?? 0);
+  await page.fill('#sheet input[type=search]', 'бібліотека', { timeout: STEP }).catch(() => {});
+  const some = await page.waitForFunction((n) => { const k = window.__kdt.state.rows?.at.length ?? 0; return k && k < n && k; }, all, { timeout: 15_000 }).then((h) => h.jsonValue(), () => 0);
+  check('таблиця міста: рядки, пошук, точки на карті', all > 100 && some > 10 && some < all, `${some} з ${all}`);
+
+  // 4) планувальник: п'ять місць і обґрунтування
   await page.click('#rail [data-tab=plan]');
   await page.click('#pl-auto', { timeout: STEP }).catch(() => {});
   await page.waitForSelector('.sites li', { timeout: STEP }).catch(() => {});

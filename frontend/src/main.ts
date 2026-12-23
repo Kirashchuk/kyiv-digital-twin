@@ -132,6 +132,8 @@ async function boot() {
     refreshUi(); emit();
   });
 
+  map.on('moveend', () => { if (state.rows) void dataTab().then(() => import('./ui/tables')).then((m) => m.onMapMoved()); });
+
   refreshUi();
   initRoutesPanel();
   syncMapState(map);
@@ -164,8 +166,9 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця
   const q = new URLSearchParams(location.search);
+  if (/^[a-z_]+$/.test(q.get('t') ?? '')) { (await dataTab()).openTableLink(q.get('t')!); openTab('data'); }
   if (q.get('plan')) {
     const m = await ensurePlanner();
     const plan = m.planFromUrl(q);

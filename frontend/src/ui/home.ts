@@ -1,14 +1,21 @@
 // «Мій будинок»: паспорт одного будинку — що з 13 послуг є поруч, чого бракує, з чим порівняти, хто обслуговує.
 // Відповідь на питання «чого бракує саме мені» і вхід до планувальника: «де це виправити».
 import {
-  addressOf, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadWalk, pct, people, radiusAt, shareCloser, walkMinutes, type Service,
+  addressOf, byGroup, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadWalk, pct, people, plural, radiusAt, shareCloser, walkMinutes, type Service,
 } from '../access';
 import { api } from '../api';
 import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadGround, roofShapeFor } from '../appearance';
+import { homeFacts } from '../open-data';
 import { BAND, hexRgb, paintNeeds, paintService } from '../paint';
 import { emit, esc, state, toast } from '../state';
+import { ukDate, ukDates } from '../table';
 import { openTab } from './tabs';
 
+/** Усе, що треба друкованій сторінці (ui/print.ts). */
+export interface PrintPassport {
+  oid: number; lon: number; lat: number; title: string; sub: string; met: number | null; phrase: string; generated: string; about: [string, string][];
+  rows: { title: string; group: string; name: string | null; walk: string; limit: string; norm: boolean; ok: boolean; share: number; closer: number }[];
+}
 export interface BuildingRef { oid: number; lon?: number; lat?: number; label?: string; props?: any }
 let current: { ref: BuildingRef; seq: number } | null = null;
 let seq = 0;
@@ -21,7 +28,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function renderHomeIntro() {
   if (current) return;
   root().innerHTML = `<h1>Що є поруч із вашим будинком</h1>
-    <p>Введіть адресу або клацніть будинок на карті. Паспорт покаже 13 щоденних потреб: від укриття й бювету до садка, аптеки та парку. Для кожної є відстань, норма і порівняння з містом.</p>
+    <p>Введіть адресу або клацніть будинок на карті. Паспорт покаже 13 щоденних потреб: садок, школу, аптеку, магазин, зупинку, парк та інші. Для кожної є відстань, норма і порівняння з містом.</p>
     <button id="home-paint" class="primary">Показати, де чого бракує</button>
     <p class="hint"><span id="home-all"></span>Відстань — скільки йти вулицями, стежками й дворами від центру будинку.</p>`;
   document.getElementById('home-paint')!.onclick = () => void paintNeeds();
@@ -74,7 +81,7 @@ export async function showBuilding(ref: BuildingRef) {
       rows.set(s.id, { ...r, radius, ok: r.d <= radius, closer: shareCloser(s.quantiles_m, r.d) });
     });
     const met = [...rows.values()].filter((r) => r.ok).length;
-    const lacks = city.services.filter((s) => !rows.get(s.id)!.ok);
+    const lacks = byGroup(city.services).filter((s) => !rows.get(s.id)!.ok);
     const district = districtNames(city)[(home.level & 63) - 1];
     const label = ref.label ?? ([ref.props?.address ?? ref.props?.addr].filter(Boolean)[0] || 'Будівля без адреси в ГІС');
     const type = home.type ? cap(TYPE_UK[home.type]) : '';
@@ -84,32 +91,57 @@ export async function showBuilding(ref: BuildingRef) {
       <h1 id="bld-title">${esc(label)}</h1>
       <p class="sub">${[district && `${esc(district)} район`, esc(type)].filter(Boolean).join(' · ')}</p>
       ${residents ? `<div class="score"><b>${met}</b><span>із ${city.services.length} потреб<br/>у межах норми</span>
-          <div class="pips" aria-hidden="true">${city.services.map((s) => `<i class="${rows.get(s.id)!.ok ? 'on' : ''}" data-tip="${esc(s.title)}: ${fmtM(rows.get(s.id)!.d)}"></i>`).join('')}</div></div>
+          <div class="pips" aria-hidden="true">${byGroup(city.services).map((s) => `<i class="${rows.get(s.id)!.ok ? 'on' : ''}" data-tip="${esc(s.title)}: ${fmtM(rows.get(s.id)!.d)}"></i>`).join('')}</div></div>
         <p class="sub">${needsPhrase(home.needs - 1, city.needs_met.histogram)}</p>` : '<p class="hint">Будівля нежитлова за даними ГІС Києва. Відстані показано для довідки.</p>'}
       ${lacks.length ? `<section class="lacks"><h2>Чого бракує</h2>${lacks.map((s) => {
         const r = rows.get(s.id)!;
         return `<div class="lack-item"><div><b>${esc(s.title)}</b> за ${fmtM(r.d)}${asCrow(s, r)}, ${s.norm ? 'норма' : 'орієнтир'} ${fmtM(r.radius)}</div>
           ${PLANNABLE(s.id) ? `<button class="link" data-plan="${s.id}">Де це виправити</button>` : ''}</div>`;
       }).join('')}</section>` : residents ? '<p class="allgood">Усі 13 потреб у межах норми.</p>' : ''}
-      <div class="row"><button id="b-lines" class="ghost">Показати найближче на карті</button><button id="b-share" class="ghost">Скопіювати посилання</button></div>
-      <section><h2>Усе поруч</h2>${servicesHtml(city.services, rows)}</section>
+      <div class="row"><button id="b-lines" class="ghost">Показати найближче на карті</button><button id="b-print" class="ghost">На одну сторінку</button><button id="b-share" class="ghost">Скопіювати посилання</button></div>
+      <section><h2>Усе поруч</h2>${servicesHtml(byGroup(city.services), rows)}</section>
       <section><h2>Про будинок</h2><table>
         ${residents ? tr('Мешканців, оцінка', `≈ ${people(residents)}`) : ''}
         ${tr('Зелень у радіусі 300 м', `${green} % площі, більше, ніж у ${pct(greenShare)} киян`)}
         ${manager ? tr('Обслуговує', esc(manager)) : ''}
         </table><p class="hint">Мешканців оцінено розподілом населення району за площею житла, це не облік.${manager ? ' Організація з Порталу даних Києва; дані можуть відставати.' : ''}</p></section>
+      <section id="b-facts"></section>
       <details id="b-more"><summary>Дані ГІС і 3D-модель</summary><div id="b-details"><p class="hint">Завантажую…</p></div></details>
       <button id="b-propose" class="ghost">Подати пропозицію щодо цього місця</button></div>`;
 
     state.selected = { oid, lon, lat };
     drawLinks(lon, lat, rows, city.services, lacks.length > 0 ? lacks.map((s) => s.id) : null);
     root().scrollTop = 0;
-    bind(ref, lon, lat, rows, city.services, label, lacks, met);
+    void homeFactRows(oid, lon, lat).then((f) => { const el = document.getElementById('b-facts'); if (el && my === seq && f.length) el.innerHTML = `<h2>У таблицях міста</h2><table>${f.map(([k, v]) => tr(k, esc(v))).join('')}</table>`; });
+    bind(ref, lon, lat, rows, city.services, label, lacks, met, () => ({
+      oid, lon, lat, title: document.getElementById('bld-title')?.textContent ?? label, sub: [district && `${district} район`, type].filter(Boolean).join(' · '), met: residents ? met : null,
+      phrase: residents ? needsPhrase(home.needs - 1, city.needs_met.histogram) : 'Будівля нежитлова за даними ГІС Києва.', generated: city.generated_at.slice(0, 10),
+      rows: byGroup(city.services).map((s) => { const r = rows.get(s.id)!; return { title: s.title, group: s.group, name: r.name, walk: r.d >= 2550 ? fmtM(r.d) : `${fmtM(r.d)}, ≈ ${walkMinutes(r.d)} хв`, limit: fmtM(r.radius), norm: !!s.norm, ok: r.ok, share: r.d / (2 * r.radius), closer: r.closer }; }),
+      about: [...(residents ? [['Мешканців, оцінка', `≈ ${people(residents)}`]] : []), ['Зелень у радіусі 300 м', `${green} % площі, більше, ніж у ${pct(greenShare)} киян`], ...(manager ? [['Обслуговує', manager]] : [])] as [string, string][],
+    }));
     if (!ref.label && !ref.props?.address && !ref.props?.addr) void fillAddress(oid, my);
     const url = new URL(location.href); url.searchParams.set('b', String(oid)); history.replaceState(null, '', url);
   } catch (e: any) {
     if (my === seq) root().innerHTML = `<p class="err">${esc(e.message)}</p>`;
   }
+}
+
+/** Факти про будинок із таблиць міста: назва й значення; порожньо, якщо таблиці недоступні. */
+export async function homeFactRows(oid: number, lon: number, lat: number): Promise<[string, string][]> {
+  try {
+    const f = await homeFacts(oid, lon, lat), out: [string, string][] = [];
+    // Ті самі роботи кілька років поспіль — один рядок; пояснення в дужках у паспорті зайві
+    const works = new Map<string, { years: string[]; text: string }>();
+    for (const [year, raw] of f.energy) {
+      const text = (raw ?? '').replace(/[\s/]*\([^()]*\)/g, '').trim(), key = text.toLowerCase();
+      const w = works.get(key);
+      if (w) w.years.unshift(year); else works.set(key, { years: [year], text: /^\p{Lu}\p{Lu}/u.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1) });
+    }
+    for (const { years, text } of works.values()) out.push([`Енергоефективність, ${years.join(', ')}`, text ? `співфінансування міста: ${text}` : 'співфінансування міста']);
+    if (f.trees) out.push(['Дерева за актами', `${f.trees[0]} ${plural(f.trees[0], 'дерево', 'дерева', 'дерев')} дозволено зрізати за цією адресою, останній акт ${ukDate(f.trees[1])}`]);
+    if (f.fair) out.push(['Найближчий ярмарок', `${ukDates(f.fair.dates.slice(0, 4))}, ${f.fair.name}, ${fmtM(Math.round(f.fair.m / 10) * 10)} по прямій`]);
+    return out;
+  } catch { return []; }
 }
 
 const tr = (k: string, v: string) => `<tr><th>${k}</th><td>${v}</td></tr>`;
@@ -149,8 +181,12 @@ async function wayFrom(lon: number, lat: number) {
   return (p: [number, number]) => net.path(s, net.snap(X(p[0]), Y(p[1]))).map(([x, y]) => [c.bbox[0] + x / KX, c.bbox[1] + y / KY] as [number, number]);
 }
 
-function bind(ref: BuildingRef, lon: number, lat: number, rows: Map<string, Row>, services: Service[], label: string, lacks: Service[], met: number) {
+function bind(ref: BuildingRef, lon: number, lat: number, rows: Map<string, Row>, services: Service[], label: string, lacks: Service[], met: number, paper: () => PrintPassport) {
   const $ = (id: string) => document.getElementById(id)!;
+  $('b-print').onclick = async () => {
+    drawLinks(lon, lat, rows, services, null);
+    void (await import('./print')).openPrint(paper());
+  };
   root().querySelectorAll<HTMLElement>('[data-plan]').forEach((b) => b.addEventListener('click', () =>
     window.dispatchEvent(new CustomEvent('kdt:plan', { detail: { service: b.dataset.plan, lon, lat } }))));
   root().querySelectorAll<HTMLElement>('[data-svc]').forEach((b) => b.addEventListener('click', () => void paintService(b.dataset.svc!)));

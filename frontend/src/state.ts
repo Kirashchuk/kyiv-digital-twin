@@ -22,6 +22,8 @@ export const state = {
   /** Лінії й точки аналізу поверх карти: від будинку до найближчих послуг, місця з планувальника. */
   overlay: null as null | { key: string; lines: { path: number[][]; color: number[]; thin?: boolean }[]; 
     points: { p: number[]; color: number[]; r: number; label: string; big?: boolean }[] },
+  /** Рядки відкритої таблиці міста на карті (ui/tables.ts): номер рядка — номер точки; hot — вибраний рядок. */
+  rows: null as null | { key: string; at: number[]; lon: (number | null)[]; lat: (number | null)[]; name: (i: number) => string; color: (i: number) => [number, number, number]; hot: number | null },
   realistic: true,                          // реалістичний вигляд: кольори фасадів і дахів, вікна, дерева, денна підкладка
   routeMode: 'all' as string,               // шар маршрутів: усі види або один (tram, trolleybus, bus, minibus, rail)
   routeSel: null as string | null,          // виділений маршрут: «вид:номер», напр. «trolleybus:16»

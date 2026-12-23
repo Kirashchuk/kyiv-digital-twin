@@ -322,6 +322,8 @@ export class DeckController {
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
       const hits = this.overlay.pickMultipleObjects({ x: e.point.x, y: e.point.y, radius: 3, depth: 6 }).filter((h) => h.layer?.id !== 'servicepoints');
+      const row = hits.find((h) => h.layer?.id === 'tablerows');
+      if (row) { window.dispatchEvent(new CustomEvent('kdt:row', { detail: row.object })); return; }
       if (hits[0]?.layer?.id === 'dots') { map.flyTo({ center: e.lngLat, zoom: 14.3, pitch: 45, duration: 1200 }); return; }
       // пріоритет: конкретні об'єкти над районами; точка (зупинка, укриття) — над ділянкою мережі маршрутів
       const specific = hits.filter((h) => h.layer && !h.layer.id.startsWith('districts') && h.layer.id !== 'ground');
@@ -418,6 +420,7 @@ export class DeckController {
   private tooltip(info: PickingInfo) {
     if (info.layer?.id === 'dots' && info.object) return { text: dotTooltip(info.object as any) };
     if (info.layer?.id === 'servicepoints' && info.index >= 0) { const n = state.paint?.points?.name(info.index); return n ? { text: n } : null; }
+    if (info.layer?.id === 'tablerows') { const n = info.object != null && state.rows?.name(info.object as number); return n ? { text: n } : null; }
     const p: any = (info.object as any)?.properties ?? info.object;
     const id = info.layer?.id.split('-')[0];
     if (!p || id === 'overlay' || id === 'labels' || id === 'ground') return null;
@@ -491,6 +494,7 @@ export class DeckController {
         getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index], this.ground(pt.lon[index], pt.lat[index])], getFillColor: [28, 35, 33, 255], stroked: true, getLineColor: [255, 255, 255, 255],
         lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key, this.groundRev, state.terrain] } }));
     }
+    if (state.rows) layers.push(this.tableRows(state.rows));
     layers.push(...this.overlayLayers());
     // підписи місцевостей: під ними мають лишатися читабельні будинки, тож на великому наближенні їх немає
     if (state.enabled.has('buildings') && this.map.getZoom() < 16.2) {
@@ -513,6 +517,15 @@ export class DeckController {
     this.wasDots = on;
     if (on && !dotsReady()) { void prepareDots().then(() => this.render()); return false; }
     return on;
+  }
+
+  /** Рядки відкритої таблиці: на масштабі міста точки менші, вибрана — більша й темна. */
+  private tableRows(r: NonNullable<typeof state.rows>): Layer {
+    const gk = state.terrain ? this.groundRev : -1;
+    return new ScatterplotLayer<number>({ id: 'tablerows', data: r.at, pickable: true, billboard: true, radiusUnits: 'meters', getRadius: (i) => (i === r.hot ? 40 : 22), radiusMinPixels: 3.2, radiusMaxPixels: 9,
+      getPosition: (i) => [r.lon[i]!, r.lat[i]!, this.ground(r.lon[i]!, r.lat[i]!)], getFillColor: (i) => (i === r.hot ? [28, 35, 33] : r.color(i)), stroked: true, getLineColor: [255, 255, 255, 255],
+      lineWidthUnits: 'pixels', getLineWidth: (i) => (i === r.hot ? 2.5 : 1), parameters: { depthCompare: 'always', depthWriteEnabled: false } as any,
+      updateTriggers: { getPosition: [r.key, gk], getFillColor: [r.key, r.hot], getRadius: [r.key, r.hot], getLineWidth: [r.key, r.hot] } });
   }
 
   /** Лінії, точки й кола аналізу (паспорт будинку, планувальник) — завжди поверх будинків. */
