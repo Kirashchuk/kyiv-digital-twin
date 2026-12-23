@@ -124,8 +124,8 @@ export function pigment(c: RGB): RGB {
 /** Синюваті дахи на знімку відтінені серпанком і під теплим сонцем моделі здаються фіалковими: повертаємо сталевий відтінок. */
 const steel = ([r, g, b]: RGB): RGB => (b > g + 6 && r > g - 8 ? [Math.round(r - (b - g) * 0.55), Math.round(g + (b - g) * 0.2), b] : [r, g, b]);
 
-/** Жовтий дах в OSM на бані — золото, а на звичайному будинку — вицвіла вохра: без цього він світився на карті. */
-const ochre = ([r, g, b]: RGB): RGB => {
+/** Жовтий дах на бані — золото, а на звичайному будинку — вицвіла вохра: без цього він світився на карті. */
+export const ochre = ([r, g, b]: RGB): RGB => {
   if (Math.min(r, g) - b < 40 || Math.abs(r - g) > 40) return [r, g, b];
   const m = (r + g + b) / 3;
   return [r, g, b].map((v) => Math.round((m + (v - m) * 0.45) * 0.86)) as RGB;
@@ -158,7 +158,7 @@ export function loadAppearance(): Promise<Appearance | null> {
       appearance = { codes: new Uint8Array(bin), osm, counts: meta.class_counts ?? {}, osmCount: osm.size,
         roofDefaults: meta.roof_defaults ?? {},
         heightModel: hm?.a != null ? { a: hm.a, b: hm.b, minFloors: hm.min_floors ?? 3, mpf: hm.below_m_per_floor ?? 3 } : null,
-        roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => steel(hex(c))), roofScenes: roofMeta.scenes ?? [], types, shops,
+        roofs: roofMeta.palette ? roofs : null, roofPalette: (roofMeta.palette ?? []).map((c: string) => ochre(steel(hex(c)))), roofScenes: roofMeta.scenes ?? [], types, shops,
         ground: null, groundScale: [g.offset_m ?? 80, g.step_m ?? 0.5, g.extra_step_m ?? 0.25] };
     } catch (e) {
       console.warn('appearance', e);

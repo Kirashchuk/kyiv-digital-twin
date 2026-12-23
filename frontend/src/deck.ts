@@ -17,7 +17,7 @@ import { lowerQuality, pixelRatio, quality, qualityLevel } from './quality';
 import { emit, state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
 import { motion, ShadowLightingEffect } from './shadows';
-import { appearance, groundFor, heightFor, loadAppearance, loadGround, lookFor, pigment } from './appearance';
+import { appearance, groundFor, heightFor, loadAppearance, loadGround, lookFor, ochre, pigment, WIN } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
 import { DOTS_BELOW, dotLayer, dotsReady, dotTooltip, prepareDots } from './dots';
 import { declutter, labelLayer, refreshLabels } from './labels';
@@ -112,7 +112,7 @@ function toSolidPolygons(bin: any, roofs: TileRoofs | null) {
     wall[k] = look.wall[0]; wall[k + 1] = look.wall[1]; wall[k + 2] = look.wall[2]; wall[k + 3] = 255;
     roof[k] = look.roof[0]; roof[k + 1] = look.roof[1]; roof[k + 2] = look.roof[2]; roof[k + 3] = 255;
     if (wc && wc[i] > 0) { const c = partColor(wc[i]); wall[k] = c[0]; wall[k + 1] = c[1]; wall[k + 2] = c[2]; }
-    if (rc && rc[i] > 0) { const c = partColor(rc[i]); roof[k] = c[0]; roof[k + 1] = c[1]; roof[k + 2] = c[2]; }
+    if (rc && rc[i] > 0) { const p = partColor(rc[i]), c = look.win === WIN.religious ? p : ochre(p); roof[k] = c[0]; roof[k + 1] = c[1]; roof[k + 2] = c[2]; }
     style[k] = look.win; style[k + 1] = look.seed; style[k + 2] = look.shops;
     pos[i * 3] = xy[i * size]; pos[i * 3 + 1] = xy[i * size + 1];
     src[i] = i;
