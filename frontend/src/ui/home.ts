@@ -1,7 +1,7 @@
 // «Мій будинок»: паспорт одного будинку — що з 13 послуг є поруч, чого бракує, з чим порівняти, хто обслуговує.
 // Відповідь на питання «чого бракує саме мені» і вхід до планувальника: «де це виправити».
 import {
-  addressOf, byGroup, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadTransit, loadWalk, pct, people, plural, radiusAt, shareCloser, transitOf, walkMinutes, type Home, type Service,
+  addressOf, byGroup, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadPaused, loadTransit, loadWalk, pct, people, plural, radiusAt, shareCloser, transitOf, walkMinutes, type Home, type Service,
 } from '../access';
 import { api } from '../api';
 import { TYPE_UK, describeLook, describeRoof, groundFor, heightFor, loadGround, roofShapeFor, wallPhoto } from '../appearance';
@@ -121,7 +121,7 @@ export async function showBuilding(ref: BuildingRef) {
       oid, lon, lat, title: document.getElementById('bld-title')?.textContent ?? label, sub: [district && `${district} район`, type].filter(Boolean).join(' · '), met: residents ? met : null,
       phrase: residents ? needsPhrase(home.needs - 1, city.needs_met.histogram) : 'Будівля нежитлова за даними ГІС Києва.', generated: city.generated_at.slice(0, 10),
       rows: byGroup(city.services).map((s) => { const r = rows.get(s.id)!; return { title: s.title, group: s.group, name: r.name, walk: r.d >= 2550 ? fmtM(r.d) : `${fmtM(r.d)}, ≈ ${walkMinutes(r.d)} хв`, limit: fmtM(r.radius), norm: !!s.norm, ok: r.ok, share: r.d / (2 * r.radius), closer: r.closer }; }),
-      about: [...(residents ? [['Мешканців, оцінка', `≈ ${people(residents)}`]] : []), ['Зелень у радіусі 300 м', `${green} % площі, більше, ніж у ${pct(greenShare)} киян`], ...(manager ? [['Обслуговує', manager]] : []), ...transitRow(await transitOf(home))] as [string, string][],
+      about: [...(residents ? [['Мешканців, оцінка', `≈ ${people(residents)}`]] : []), ['Зелень у радіусі 300 м', `${green} % площі, більше, ніж у ${pct(greenShare)} киян`], ...(manager ? [['Обслуговує', manager]] : []), ...transitRow(await transitOf(home), await noElectric())] as [string, string][],
     }));
     if (!ref.label && !ref.props?.address && !ref.props?.addr) void fillAddress(oid, my);
     const url = new URL(location.href); url.searchParams.set('b', String(oid)); history.replaceState(null, '', url);
@@ -157,22 +157,28 @@ const routesWord = (n: number) => `${n} ${plural(n, 'маршрут', 'марш�
 
 const rideHtml = (r: Ride) => `<li><span class="svc-t"><i class="mdot" style="background:${rideColor(r)}"></i>${esc(rideName(r))}<small>${r.m === 'metro' ? `вхід «${esc(r.stop)}»` : esc(r.stop)}, ${fmtM(r.d)}</small></span><span class="svc-d">${every(r.perHour)}</span></li>`;
 
+/** Чи стоїть зараз увесь наземний електротранспорт. */
+const noElectric = async () => { const p = await loadPaused(); return !!(p.tram && p.trolleybus); };
+/** Чи змінює щось для будинку зупинка електротранспорту. */
+const electricMatters = (t: HomeTransit) => t.noPower.index < t.index - 0.005;
+
 /** Рядок для друкованої сторінки. */
-const transitRow = (t: HomeTransit | null): [string, string][] => (t ? [['Транспорт, 7:00–9:00', `рівень ${t.level} із 6, ${LEVELS[t.level]}; поруч ${routesWord(t.rides.length)}`]] : []);
+const transitRow = (t: HomeTransit | null, off: boolean): [string, string][] => (t ? [['Транспорт, 7:00–9:00', `рівень ${t.level} із 6, ${LEVELS[t.level]}; поруч ${routesWord(t.rides.length)}${off && electricMatters(t) ? `; поки трамваї й тролейбуси стоять, рівень ${t.noPower.level}` : ''}`]] : []);
 
 /** Рівень транспортної доступності й маршрути, з яких він складається. */
 async function showTransit(home: Home, my: number) {
   const t = await transitOf(home), box = document.getElementById('b-transit');
   if (!box || my !== seq) return;
   if (!t) { box.remove(); return; }
-  const c = await loadTransit(), better = shareCloser(c.index_quantiles, t.index), all = c.residents.levels.reduce((a, b) => a + b, 0);
+  const c = await loadTransit(), off = await noElectric(), better = shareCloser(c.index_quantiles, t.index), all = c.residents.levels.reduce((a, b) => a + b, 0);
   const compare = !t.level ? `Так само живуть ${pct(c.residents.levels[0] / all)} киян` : better >= 0.5 ? `Краще, ніж у ${pct(better)} киян` : `Гірше, ніж у ${pct(1 - better)} киян`;
-  const dark = t.noPower.level < t.level ? `Без трамваїв і тролейбусів рівень упав би до ${t.noPower.level}.` : t.noPower.index < t.index - 0.005 ? 'Без трамваїв і тролейбусів рівень лишився б тим самим.' : '';
+  const dark = off || !electricMatters(t) ? '' : t.noPower.level < t.level ? `Без трамваїв і тролейбусів рівень упав би до ${t.noPower.level}.` : 'Без трамваїв і тролейбусів рівень лишився б тим самим.';
   const n = Math.max(1, Math.round(t.rides.reduce((s, r) => s + r.perHour, 0)));
   const [top, rest] = [t.rides.slice(0, RIDES_SHOWN), t.rides.slice(RIDES_SHOWN)];
   box.innerHTML = `<h2>Чим звідси виїхати</h2>
     <div class="score lvl"><b>${t.level}</b><span>із 6, доступність ${LEVELS[t.level]}<br/>${compare}</span>
       <div class="pips" role="img" aria-label="Рівень ${t.level} із 6">${[1, 2, 3, 4, 5, 6].map((l) => `<i style="background:${l <= t.level ? LEVEL_COLOR[t.level] : '#e9e6dd'}"></i>`).join('')}</div></div>
+    ${off && electricMatters(t) ? `<p class="note">Трамваїв і тролейбусів зараз немає в ГІС міста, найімовірніше вони стоять. ${t.noPower.level < t.level ? `Без них рівень ${t.noPower.level}.` : 'Рівень без них той самий.'} Нижче звичайний розклад.</p>` : ''}
     ${t.rides.length ? `<p class="sub">Поруч ${routesWord(t.rides.length)}, у будень із 7:00 до 9:00 разом ≈ ${n} ${plural(n, 'рейс', 'рейси', 'рейсів')} на годину в один бік. ${dark}</p>
       <ul class="svc rides">${top.map(rideHtml).join('')}</ul>${rest.length ? `<details><summary>Ще ${routesWord(rest.length)}</summary><ul class="svc rides">${rest.map(rideHtml).join('')}</ul></details>` : ''}`
       : `<p class="sub">У межах ${c.reach_m.bus} м пішки немає зупинки з рейсами вранці, а в межах ${c.reach_m.metro} м — метро чи електрички. ${dark}</p>`}

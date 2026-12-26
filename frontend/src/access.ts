@@ -153,6 +153,8 @@ export const loadTransitLevels = once<{ level: Uint8Array; noPower: Uint8Array }
   const raw = await fetchKdt(`${DIR}transit.kdt`), n = raw.length / 2;
   return { level: raw.subarray(0, n), noPower: raw.subarray(n) };
 });
+/** Види транспорту, яких місто зараз не показує в ГІС, і відколи це помічено (tools/build_routes.py, щоночі). */
+export const loadPaused = once<Record<string, string>>(() => fetch(`${import.meta.env.BASE_URL}snapshots/paused.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
 const transitCells = new Map<string, Promise<TransitCell>>();
 /** Маршрути поруч із будинком; null — розрахунку транспорту немає, решта паспорта від нього не залежить. */
 export async function transitOf(h: Home): Promise<HomeTransit | null> {
