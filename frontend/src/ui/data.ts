@@ -1,9 +1,10 @@
 // «Дані»: місто в числах — чого бракує районам, коли бувають тривоги, яка забудова, скільки зелені, який транспорт.
 // Кожна діаграма пов'язана з картою: клік фарбує будинки за тим самим показником. Числа — з public/access/city.json.
-import { districtNames, fmt, loadCity, pct, people, plural, radiusText, type City, type Service } from '../access';
-import { BAND, TYPE_GROUPS, hexRgb, paintFloors, paintGreen, paintNeeds, paintService, paintTypes } from '../paint';
+import { districtNames, fmt, loadCity, loadTransit, pct, people, plural, radiusText, type City, type Service } from '../access';
+import { BAND, LEVEL_COLOR, TYPE_GROUPS, hexRgb, paintFloors, paintGreen, paintNeeds, paintService, paintTransit, paintTypes } from '../paint';
 import { ensureRoutes, routes } from '../routes';
 import { esc, state } from '../state';
+import { LEVELS, type TransitCity } from '../transit-core';
 import { bars, columns, inkOn, ramp } from './charts';
 import { closeTable, showTables } from './tables';
 import { onTab } from './tabs';
@@ -45,7 +46,7 @@ function show(id: string) {
   closeTable(true);
   ({ access, safety, housing, nature, transport } as Record<string, () => void>)[id]();
   // тема одразу на карті: місто перефарбовується за головним показником теми
-  void ({ access: paintNeeds, safety: () => paintService('shelter'), housing: paintTypes, nature: paintGreen, transport: () => paintService('metro') } as Record<string, () => Promise<void>>)[id]();
+  void ({ access: paintNeeds, safety: () => paintService('shelter'), housing: paintTypes, nature: paintGreen, transport: () => paintTransit() } as Record<string, () => Promise<void>>)[id]();
 }
 
 function on(sel: string, fn: (el: HTMLElement) => void) { body().querySelectorAll<HTMLElement>(sel).forEach((e) => e.addEventListener('click', () => fn(e))); }
@@ -181,14 +182,41 @@ function nature() {
 }
 
 // ------------------------------------------------------------------ транспорт
+const total = (a: number[]) => a.reduce((s, v) => s + v, 0);
+/** Частка мешканців на рівнях від lo до hi. */
+const share = (a: number[], lo: number, hi: number) => total(a.slice(lo, hi + 1)) / total(a);
+
+/** Транспортна доступність кожної будівлі, зведена по місту й районах (tools/build_transit.py). */
+function levels(t: TransitCity, names: string[]) {
+  const el = document.getElementById('d-tr');
+  if (!el) return;
+  const r = t.residents, all = total(r.levels), good = (n: string) => share(t.districts[n].levels, 4, 6), worse = (n: string) => t.districts[n].worse_no_power / total(t.districts[n].levels);
+  el.innerHTML = `<div class="stat"><b>${pct(share(r.levels, 4, 6))}</b><span>киян живуть там, де транспортна доступність добра, від 4 із 6. У ${pct(share(r.levels, 0, 1))} вона дуже слабка або її немає</span></div>
+    <h2>Скільки киян на кожному рівні</h2>
+    ${bars(LEVELS.map((name, l) => ({ label: `${l}, ${name}`, value: r.levels[l], text: pct(r.levels[l] / all), color: LEVEL_COLOR[l], tip: `Рівень ${l}, ${name}: ${people(r.levels[l])}` })).reverse(), SEQ)}
+    <div class="row"><button id="d-lv" class="primary">Показати на карті</button></div>
+    <h2>Де доступність добра</h2>
+    ${bars([...names].sort((a, b) => good(b) - good(a)).map((n) => ({ label: n, value: good(n), text: pct(good(n)), tip: `${n}: рівень 4–6 у ${pct(good(n))} мешканців, рівень 0–1 у ${pct(share(t.districts[n].levels, 0, 1))}` })), SEQ, 1)}
+    <h2>Без трамваїв і тролейбусів</h2>
+    <p>Коли електротранспорт стоїть, а місто пускає автобуси-замінники, гірший рівень отримують ${people(Math.round(r.worse_no_power / 1000) * 1000)}. Частка мешканців району:</p>
+    ${bars([...names].sort((a, b) => worse(b) - worse(a)).map((n) => ({ label: n, value: worse(n), text: pct(worse(n)), tip: `${n}: нижчий рівень матимуть ${people(t.districts[n].worse_no_power)}` })), BAND.worst, 1)}
+    <div class="row"><button id="d-off" class="ghost">Показати цей випадок на карті</button></div>
+    <p class="hint">Рівень 0–6 рахується за лондонською методикою PTAL для будня з ${t.window[0]}:00 до ${t.window[1]}:00: скільки йти до зупинки, як довго чекати й скільки маршрутів поруч. Розклад КП «Київпастранс» на ${t.day.split('-').reverse().join('.')}, для маршруток середина оголошеного інтервалу. Це оцінка за розкладом, а не за справжнім рухом.</p>`;
+  document.getElementById('d-lv')!.onclick = () => void paintTransit();
+  document.getElementById('d-off')!.onclick = () => void paintTransit(true);
+}
+
 function transport() {
   const c = city!, names = districtNames(c);
   const metro = c.services.find((s) => s.id === 'metro')!, stop = c.services.find((s) => s.id === 'stop')!;
-  body().innerHTML = `<div class="stat"><b>${pct(metro.within)}</b><span>киян живуть не далі за кілометр від метро. Зупинка наземного транспорту в межах норми є у ${pct(stop.within, 1)}</span></div>
+  body().innerHTML = `<div id="d-tr"><p class="hint">Завантажую транспортну доступність…</p></div>
+    <h2>Метро й зупинки поруч</h2>
+    <div class="stat"><b>${pct(metro.within)}</b><span>киян живуть не далі за кілометр від метро. Зупинка наземного транспорту в межах норми є у ${pct(stop.within, 1)}</span></div>
     <h2>Метро в межах 1 км</h2>
     ${bars([...names].sort((a, b) => metro.districts[b].within - metro.districts[a].within).map((n) => ({ label: n, value: metro.districts[n].within, text: pct(metro.districts[n].within), tip: `${n}: медіанна відстань до метро ${metro.districts[n].median_m >= 2550 ? 'понад 2,5 км' : `${metro.districts[n].median_m} м`}` })), SEQ, 1)}
-    <div class="row"><button id="d-metro" class="primary">Показати на карті</button><button id="d-routes" class="ghost">Мережа маршрутів</button></div>
+    <div class="row"><button id="d-metro" class="ghost">Показати на карті</button><button id="d-routes" class="ghost">Мережа маршрутів</button></div>
     <h2>Скільки маршрутів у районі</h2><div id="d-rt"><p class="hint">Завантажую маршрути…</p></div>`;
+  void loadTransit().then((t) => levels(t, names)).catch(() => { const el = document.getElementById('d-tr'); if (el) el.innerHTML = '<p class="err">Не вдалося завантажити транспортну доступність</p>'; });
   document.getElementById('d-metro')!.onclick = () => void paintService('metro');
   document.getElementById('d-routes')!.onclick = () => window.dispatchEvent(new CustomEvent('kdt:layer', { detail: 'routes' }));
   const meta = state.catalog?.layers.find((l) => l.id === 'routes');

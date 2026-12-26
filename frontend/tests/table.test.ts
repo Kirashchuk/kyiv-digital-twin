@@ -62,8 +62,12 @@ test('справжні таблиці: стовпці однакової дов�
 
 test('похідні файли: homes.csv має всі житлові будинки, geojson є лише там, де є карта', () => {
   const homes = derived('public', 'homes.csv')!.trimEnd().split('\r\n');
-  assert.ok(homes.length > 50_000 && homes.every((l) => l.split(',').length >= 21));
-  assert.equal(derived('public', 'districts.csv')!.trimEnd().split('\r\n').length, 11);
+  assert.ok(homes.length > 50_000 && homes.every((l) => l.split(',').length >= 23));
+  const at = homes[0].split(',').indexOf('transit_level_0_6');
+  assert.ok(at > 0 && homes.slice(1).every((l) => /^[0-6]$/.test(l.split(',').at(at - homes[0].split(',').length)!)));
+  const districts = derived('public', 'districts.csv')!.trimEnd().split('\r\n').map((l) => l.split(','));
+  assert.equal(districts.length, 11);
+  for (const d of districts.slice(1)) assert.ok(Math.abs(d.slice(-7).reduce((s, v) => s + Number(v), 0) - 1) < 0.005, d[0]);   // частки рівнів 0–6
   assert.equal(derived('public', 'tariffs.geojson'), null);
   assert.ok(JSON.parse(derived('public', 'toilets.geojson')!).features.length > 30);
   assert.equal(derived('public', 'homes.geojson'), null);

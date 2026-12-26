@@ -33,8 +33,8 @@ export async function showTables(id?: string) {
     ${TOPIC_ORDER.map((k) => { const l = list.filter((t) => t.topic === k);
       return l.length ? `<h3>${esc(index!.topics[k])}</h3>${l.map((t) => `<button class="tbl" data-table="${t.id}"><b>${esc(t.title)}</b><span>${rowsText(t.count)}${t.updated_at ? `, оновлено ${ukDate(t.updated_at)}` : ''}${t.map ? '' : ', без карти'}</span></button>`).join('')}` : ''; }).join('')}
     <h3>Розрахунки двійника</h3>
-    <a class="tbl" href="${DIR}homes.csv" download="kyiv-homes.csv"><b>Кожен житловий будинок і 13 послуг, CSV</b><span>Скільки метрів пішки до садка, школи, аптеки, парку й решти, зелень, оцінка мешканців</span></a>
-    <a class="tbl" href="${DIR}districts.csv" download="kyiv-districts.csv"><b>Райони і 13 послуг, CSV</b><span>Частка мешканців у межах норми й медіанна відстань</span></a>
+    <a class="tbl" href="${DIR}homes.csv" download="kyiv-homes.csv"><b>Кожен житловий будинок і 13 послуг, CSV</b><span>Скільки метрів пішки до садка, школи, аптеки, парку й решти, рівень транспортної доступності, зелень, оцінка мешканців</span></a>
+    <a class="tbl" href="${DIR}districts.csv" download="kyiv-districts.csv"><b>Райони і 13 послуг, CSV</b><span>Частка мешканців у межах норми, медіанна відстань, рівні транспортної доступності</span></a>
     <details id="t-api"><summary>Для програм і дослідників</summary>
       <p>Таблиці мають постійні адреси, ключ не потрібен. Уночі вони оновлюються самі. У Google Таблицях досить формули:</p>
       <pre>=IMPORTDATA("${esc(new URL(`${DIR}parking.csv`, location.href).href)}")</pre>

@@ -153,6 +153,37 @@ class Net:
                     out[i], who[i] = v, k
         return out, who
 
+    def pairs(self, sx, sy, px, py, limit: float, step: int = 64):
+        """Усі пари «точка p — об'єкт s», між якими не більш як limit метрів пішки: (номери p, номери s, метри).
+        Правила ті самі, що й для послуг (build_access): до DIRECT_M навпростець, далі мережею, але не менше за пряму."""
+        sx, sy, px, py = (np.asarray(v, float) for v in (sx, sy, px, py))
+        (e, t, d), (pe, pt, pd) = self.snap(sx, sy), self.snap(px, py)
+        L, PL = self.len[e], self.len[pe]
+        k = len(sx)
+        c = self.graph.tocoo()
+        near = shapely.STRtree(shapely.points(px, py)).query(shapely.points(sx, sy), predicate="dwithin", distance=limit)
+        lo, hi = np.searchsorted(near[0], [np.arange(k), np.arange(k) + 1])
+        out = []
+        for i in range(0, k, step):
+            j = np.arange(i, min(i + step, k))
+            row = np.r_[j, j] - i + self.n                          # об'єкт — окремий вузол з двома входами в мережу
+            w = np.maximum(np.r_[d[j] + t[j] * L[j], d[j] + (1 - t[j]) * L[j]], 1e-3)
+            big = coo_matrix((np.r_[c.data, w], (np.r_[c.row, row], np.r_[c.col, self.a[e[j]], self.b[e[j]]])),
+                             shape=(self.n + len(j),) * 2).tocsr()
+            dist = dijkstra(big, indices=np.arange(self.n, self.n + len(j)), limit=limit)
+            for q in j.tolist():
+                p = near[1][lo[q]:hi[q]]
+                row_ = dist[q - i]
+                v = np.minimum(pd[p] + pt[p] * PL[p] + row_[self.a[pe[p]]], pd[p] + (1 - pt[p]) * PL[p] + row_[self.b[pe[p]]])
+                v = np.where(pe[p] == e[q], np.minimum(v, pd[p] + d[q] + np.abs(pt[p] - t[q]) * PL[p]), v)
+                straight = np.hypot(px[p] - sx[q], py[p] - sy[q])
+                v = np.where(straight <= DIRECT_M, straight, np.maximum(v, straight))
+                ok = v <= limit
+                out.append((p[ok], np.full(int(ok.sum()), q), v[ok]))
+        if not out:
+            return np.zeros(0, int), np.zeros(0, int), np.zeros(0)
+        return tuple(np.concatenate(v) for v in zip(*out))
+
     def _roots(self, dist, pred, src, own):
         root = np.full(self.n + 1, -1)
         root_src = np.full(self.n + 1, -1)
@@ -331,6 +362,25 @@ def write(net: Net, path: Path) -> int:
     data = gzip.compress(body, compresslevel=9, mtime=0)
     path.write_bytes(data)
     return len(data)
+
+
+def read(path: Path) -> Net:
+    """Готова мережа з файла: щоб рахувати від неї, не збираючи наново (зрізи дворами — кілька хвилин)."""
+    raw = gzip.decompress(path.read_bytes())
+    n, m = np.frombuffer(raw, "<u4", 2).tolist()
+    b = np.frombuffer(raw, np.uint8, offset=8)
+    end = np.nonzero(b < 128)[0]                                    # останній байт кожного числа
+    start = np.r_[0, end[:-1] + 1]
+    if len(end) != 2 * n + 2 * m or end[-1] != len(b) - 1:
+        raise ValueError(f"{path.name} пошкоджено")
+    v = np.zeros(len(end), np.int64)
+    for k in range(int((end - start).max()) + 1):
+        has = start + k <= end
+        v[has] |= (b[start[has] + k].astype(np.int64) & 127) << (7 * k)
+    x, y, a, ab = np.split(v, [n, 2 * n, 2 * n + m])
+    x, y = (np.cumsum(np.where(q & 1, -((q + 1) >> 1), q >> 1)) * QUANT_M for q in (x, y))
+    a = np.cumsum(a)
+    return Net(x, y, a, a + (ab >> 1), ab & 1)
 
 
 if __name__ == "__main__":

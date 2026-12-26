@@ -8,6 +8,8 @@
 #     кольори з OpenStreetMap) — разом із тайлами або окремо, теж лише вручну;
 #   * супутник і доступність (tools/build_satellite.py, tools/build_access.py, ≈10 хв: кольори дахів, зелень, пішохідні відстані
 #     від кожного будинку до 13 послуг, мешканці, показники районів) — разом із тайлами або окремо, лише вручну;
+#   * транспортна доступність (tools/build_transit.py, ≈20 с: розклад «Київпастрансу», маршрутки, метро) — першого числа
+#     місяця, вручну й після перерахунку доступності;
 #   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) і вітрини перших
 #     поверхів (tools/build_shopfronts.py, ≈20 с: заклади Overture Maps) — лише вручну.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
@@ -29,6 +31,10 @@ on:
         default: false
       access:
         description: "Перерахувати кольори дахів зі супутника й доступність послуг пішки (≈10 хв)"
+        type: boolean
+        default: false
+      transit:
+        description: "Перерахувати транспортну доступність за свіжим розкладом (≈20 с)"
         type: boolean
         default: false
       streets:
@@ -83,6 +89,15 @@ jobs:
           python -m tools.build_buildings --raw-only
           python -m tools.build_satellite
           python -m tools.build_access
+      - name: Коли перераховувати транспортну доступність
+        id: transit
+        run: |
+          # раз на місяць: розклад змінюється часто, а кожна зміна файлів росте в історії git
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$(TZ=Europe/Kyiv date +%d)" = "01" ]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Транспортна доступність
+        if: steps.transit.outputs.due == 'true' && (github.event_name != 'workflow_dispatch' || inputs.transit || inputs.buildings || inputs.access)
+        continue-on-error: true   # недоступний або неповний розклад лишає попередній розрахунок
+        run: python -m tools.build_transit
       - name: Контури вулиць і вітрини
         if: github.event_name == 'workflow_dispatch' && inputs.streets
         run: |
