@@ -15,6 +15,11 @@
    зупинки, ділянки (цілі дельти координат × 1e5), маршрути (індекси ділянок), підсумки
    за видами транспорту і районами (зупинок, маршрутів, зупинок на км² і на 10 тис. мешканців).
 
+Коли трамваї й тролейбуси стоять, місто показує в ГІС аварійну мережу: їхні шари порожні, а серед автобусів з'являються
+замінники («3Т», «16ТР»). Так було з 23.12.2026. На цей час лишається знімок звичайної мережі, а в snapshots/paused.json
+пишеться, яких видів немає й відколи: паспорт будинку й «Дані» кажуть про це людині. Порожній шар автобусів, маршруток
+чи електрички — збій джерела.
+
 Запуск: .venv/bin/python -m tools.build_routes [вихідний файл]
 Потрібно: pip install -r requirements-tools.txt
 """
@@ -46,6 +51,7 @@ MODES = [
     ("rail", 5, "Міська електричка"),
 ]
 STOPS_LAYER = 0
+ELECTRIC = {"tram", "trolleybus"}   # лише ці шари місто спорожнює навмисно
 FIELDS = ["objectid", "num_route", "napryamok", "napryamok2", "order_", "from_code1", "to_code1", "route_type"]
 SIMPLIFY_DEG = 1e-5          # ≈0,7–1,1 м: на вигляд не змінює лінії, але прибирає зайві вершини
 SCALE = 100_000              # координати як цілі числа з кроком 1e-5° (≈1 м)
@@ -118,6 +124,14 @@ def _length_m(coords: list[list[float]]) -> float:
     return total
 
 
+def paused_modes(counts: dict[str, int], before: dict[str, str], today: str) -> dict[str, str]:
+    """Види транспорту, яких місто зараз не показує: {вид: коли це помічено вперше}."""
+    empty = [m for m, n in counts.items() if not n]
+    if set(empty) - ELECTRIC:
+        raise RuntimeError(f"ГІС віддала порожній шар: {', '.join(empty)}")
+    return {m: before.get(m, today) for m in empty}
+
+
 def build(out: Path) -> dict:
     t0 = time.time()
     with httpx.Client(timeout=60) as client:
@@ -126,6 +140,15 @@ def build(out: Path) -> dict:
         districts = fetch_all(client, DISTRICTS_URL, ["objectid", "name", "ploshcha", "naselenya"])
     print(f"вивантажено за {time.time() - t0:.0f} с: " + ", ".join(f"{m} {len(v)}" for m, v in raw.items())
           + f", зупинок {len(stops_raw)}, районів {len(districts)}")
+
+    pause_file = out.with_name("paused.json")
+    before = json.loads(pause_file.read_text(encoding="utf-8")) if pause_file.exists() else {}
+    paused = paused_modes({m: len(v) for m, v in raw.items()}, before, datetime.now(timezone.utc).date().isoformat())
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pause_file.write_text(json.dumps(paused), encoding="utf-8")
+    if paused and out.exists():
+        print(f"немає в ГІС: {paused}; лишено знімок звичайної мережі {out}")
+        return json.loads(out.read_text(encoding="utf-8"))
 
     stop_info = {f["properties"]["code1"]: f for f in stops_raw if f.get("geometry")}
     stop_index: dict[str, int] = {}
@@ -239,7 +262,6 @@ def build(out: Path) -> dict:
         "segments": segments,
         "routes": routes,
     }
-    out.parent.mkdir(parents=True, exist_ok=True)
     # дані не змінилися — лишаємо старий файл (з його датою), щоб нічне оновлення не робило порожніх комітів
     if out.exists():
         old = json.loads(out.read_text(encoding="utf-8"))

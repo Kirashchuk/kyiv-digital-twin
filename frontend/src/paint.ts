@@ -1,6 +1,6 @@
 // Аналіз на карті: фарбує будинки за даними (state.paint) і показує легенду. Кольори — дві гілки від норми:
 // синя в межах норми, помаранчева поза нею; їх розрізняють і люди з порушенням сприйняття кольорів.
-import { districtOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, radiusFor, radiusText, type Points } from './access';
+import { districtOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, loadTransitLevels, radiusFor, radiusText, type Points } from './access';
 import { emit, state } from './state';
 
 type RGB = [number, number, number];
@@ -72,6 +72,17 @@ export async function paintNeeds() {
   const cols = [BAND.worst, BAND.far, '#f0dcb4', BAND.ok, BAND.best].map(hexRgb);
   setPaint('needs', (o) => { if (!b.residents[o]) return null; const v = n[o] - 1; return cols[v >= 13 ? 4 : v >= 11 ? 3 : v >= 9 ? 2 : v >= 7 ? 1 : 0]; },
     'Скільки з 13 послуг поруч', [[BAND.best, 'усі 13'], [BAND.ok, '11–12'], ['#f0dcb4', '9–10'], [BAND.far, '7–8'], [BAND.worst, 'до 6']]);
+}
+
+/** Кольори рівнів транспортної доступності 0–6: на карті, у паспорті й на діаграмах. */
+export const LEVEL_COLOR = [BAND.worst, BAND.worst, BAND.far, '#f0dcb4', BAND.ok, BAND.best, BAND.best];
+
+/** Рівень транспортної доступності; фарбує всі будівлі, а не лише житлові: на роботу й у лікарню теж треба доїхати. */
+export async function paintTransit(noPower = false) {
+  const l = await loadTransitLevels(), v = noPower ? l.noPower : l.level, cols = LEVEL_COLOR.map(hexRgb);
+  setPaint(noPower ? 'transit:off' : 'transit', (o) => (v[o] ? cols[v[o] - 1] : null), noPower ? 'Доступність без трамваїв і тролейбусів' : 'Транспортна доступність будівель', [
+    [BAND.best, '5–6, дуже добра'], [BAND.ok, '4, добра'], ['#f0dcb4', '3, середня'], [BAND.far, '2, слабка'], [BAND.worst, '0–1, дуже слабка або немає'],
+  ], 'Скільки маршрутів поруч, як далеко до зупинки і як часто вони їздять у будень із 7:00 до 9:00');
 }
 
 export async function paintTypes() {

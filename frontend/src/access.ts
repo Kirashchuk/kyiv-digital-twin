@@ -2,6 +2,7 @@
 // Файли вантажаться, коли їх уперше потребує вкладка; усе місто — кілька типізованих масивів за objectid.
 import { api } from './api';
 import { fetchKdt } from './kdt';
+import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
 import type { WalkNet } from './walk-core';
 
 export interface Service {
@@ -77,8 +78,9 @@ export interface HomeRow { d: number; straight: number; p: [number, number] | nu
 export interface Home {
   oid: number; lon: number; lat: number; residents: number; level: number; type: number; green: number; needs: number;
   manager: string | null; rows: HomeRow[];       // rows — у порядку city.services
+  cell: string;                                  // клітинка: та сама назва файла і в homes/, і в transit/
 }
-interface HomeCell { n: number; oid: Uint32Array; u16: Uint16Array; u8: Uint8Array; head: { places: Record<string, [number, number, string][]>; managers: string[] } }
+interface HomeCell { key: string; n: number; oid: Uint32Array; u16: Uint16Array; u8: Uint8Array; head: { places: Record<string, [number, number, string][]>; managers: string[] } }
 
 const homeCells = new Map<string, Promise<HomeCell>>();
 function loadHomeCell(key: string): Promise<HomeCell> {
@@ -89,7 +91,7 @@ function loadHomeCell(key: string): Promise<HomeCell> {
       const len = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
       const head = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + len))), n: number = head.n;
       const at = buf.byteOffset + 4 + len, wide = 4 + Object.keys(head.places).length;
-      return { n, head, oid: new Uint32Array(buf.buffer, at, n), u16: new Uint16Array(buf.buffer, at + 4 * n, wide * n), u8: new Uint8Array(buf.buffer, at + 4 * n + 2 * wide * n) };
+      return { key, n, head, oid: new Uint32Array(buf.buffer, at, n), u16: new Uint16Array(buf.buffer, at + 4 * n, wide * n), u8: new Uint8Array(buf.buffer, at + 4 * n + 2 * wide * n) };
     });
     p.catch(() => homeCells.delete(key));
     homeCells.set(key, p);
@@ -102,7 +104,7 @@ function readHome(c: City, h: HomeCell, i: number): Home {
   const { n, u16, u8, head } = h, S = c.services;
   const wide = (k: number) => u16[k * n + i], byte = (k: number) => u8[k * n + i];
   return {
-    oid: h.oid[i], lon: c.bbox[0] + (wide(0) / 65535) * (c.bbox[2] - c.bbox[0]), lat: c.bbox[1] + (wide(1) / 65535) * (c.bbox[3] - c.bbox[1]),
+    oid: h.oid[i], cell: h.key, lon: c.bbox[0] + (wide(0) / 65535) * (c.bbox[2] - c.bbox[0]), lat: c.bbox[1] + (wide(1) / 65535) * (c.bbox[3] - c.bbox[1]),
     residents: wide(2), manager: head.managers[wide(3)] ?? null, level: byte(0), type: byte(1), green: byte(2), needs: byte(3),
     rows: S.map((s, k) => {
       const p = head.places[s.id][wide(4 + k)];
@@ -142,6 +144,27 @@ export async function homeAt(lon: number, lat: number, maxM = 80): Promise<Home 
     if (d < bd) { bd = d; best = readHome(c, h, i); }
   }
   return best;
+}
+
+// ------------------------------------------------------------------ транспорт (tools/build_transit.py)
+export const loadTransit = once<TransitCity>(() => json('transit.json'));
+/** Рівень транспортної доступності кожної будівлі + 1 (0 — будівлі немає): звичайний і без електротранспорту. */
+export const loadTransitLevels = once<{ level: Uint8Array; noPower: Uint8Array }>(async () => {
+  const raw = await fetchKdt(`${DIR}transit.kdt`), n = raw.length / 2;
+  return { level: raw.subarray(0, n), noPower: raw.subarray(n) };
+});
+/** Види транспорту, яких місто зараз не показує в ГІС, і відколи це помічено (tools/build_routes.py, щоночі). */
+export const loadPaused = once<Record<string, string>>(() => fetch(`${import.meta.env.BASE_URL}snapshots/paused.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
+const transitCells = new Map<string, Promise<TransitCell>>();
+/** Маршрути поруч із будинком; null — розрахунку транспорту немає, решта паспорта від нього не залежить. */
+export async function transitOf(h: Home): Promise<HomeTransit | null> {
+  let p = transitCells.get(h.cell);
+  if (!p) {
+    p = fetchKdt(`${DIR}transit/${h.cell}.kdt`).then(readTransitCell);
+    p.catch(() => transitCells.delete(h.cell));
+    transitCells.set(h.cell, p);
+  }
+  try { const [c, cell] = await Promise.all([loadTransit(), p]); return homeTransit(c, cell, h.oid); } catch { return null; }
 }
 
 // ------------------------------------------------------------------ геометрія й тексти

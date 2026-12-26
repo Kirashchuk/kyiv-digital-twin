@@ -96,6 +96,7 @@ summary { cursor: pointer; font-weight: 600; margin: 14px 0 6px; } details { bor
 .svc-row:hover { background: var(--wash); } .svc-row small { display: block; } .svc-t { font-weight: 600; } .svc-t small { font-weight: 400; } .svc-d { text-align: right; font-variant-numeric: tabular-nums; } .lack .svc-d { color: var(--lack); font-weight: 600; }
 .svc-bar { grid-column: 1 / -1; height: 4px; background: #e9e6dd; border-radius: 2px; position: relative; margin: 5px 0 3px; } .svc-bar i { display: block; height: 100%; border-radius: 2px; } .svc-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
 .svc-n { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.rides li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); } .rides:has(+ details) li:last-child { border: 0; } .rides small { display: block; } .rides .svc-t { font-size: 14px; } .rides .svc-d { font-size: 13.5px; color: var(--muted); }
 
 /* діаграми */
 .bars { display: grid; gap: 1px; } .bar { display: grid; grid-template-columns: 148px 1fr 62px; gap: 10px; align-items: center; border: 0; background: none; border-radius: 6px; padding: 4px 0; text-align: left; font-size: 13px; width: 100%; }

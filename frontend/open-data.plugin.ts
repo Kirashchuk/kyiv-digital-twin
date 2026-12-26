@@ -18,23 +18,24 @@ export function homesCsv(dir: string): string {
   const city = json(join(dir, 'city.json')), n: number = city.objectids;
   const kdt = (f: string) => { const b = readFileSync(join(dir, `${f}.kdt`)); return new Uint8Array(b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b); };
   const raw = kdt('base'), u16 = (k: number) => new Uint16Array(raw.slice(2 * n * k, 2 * n * (k + 1)).buffer), u8 = (k: number) => raw.subarray(6 * n + k * n, 6 * n + (k + 1) * n);
-  const x = u16(0), y = u16(1), residents = u16(2), district = u8(0), type = u8(1), green = u8(2), needs = kdt('needs');
+  const x = u16(0), y = u16(1), residents = u16(2), district = u8(0), type = u8(1), green = u8(2), needs = kdt('needs'), transit = kdt('transit');
   const names = Object.keys(city.districts), services = ordered(city.services), dist = services.map((s) => kdt(s.id));
   const [w, s, e, nn] = city.bbox;
-  const out = [line(['objectid', 'lon', 'lat', 'district', 'type', 'residents_estimate', 'green_percent_300m', 'needs_met_of_13', ...services.map((q) => `walk_m_${q.id}`)])];
+  const out = [line(['objectid', 'lon', 'lat', 'district', 'type', 'residents_estimate', 'green_percent_300m', 'needs_met_of_13', ...services.map((q) => `walk_m_${q.id}`), 'transit_level_0_6', 'transit_level_no_electric'])];
   for (let i = 0; i < n; i++) {
     if (!residents[i]) continue;
     out.push(line([i, (w + (x[i] / 65535) * (e - w)).toFixed(5), (s + (y[i] / 65535) * (nn - s)).toFixed(5), names[(district[i] & 63) - 1] ?? '', city.types[type[i]] ?? '', residents[i], green[i], needs[i] - 1,
-      ...dist.map((d) => (d[i] === 255 ? '' : d[i] * 10))]));
+      ...dist.map((d) => (d[i] === 255 ? '' : d[i] * 10)), transit[i] - 1, transit[n + i] - 1]));
   }
   return out.join('\r\n') + '\r\n';
 }
 
 export function districtsCsv(dir: string): string {
-  const c = json(join(dir, 'city.json')), services = ordered(c.services);
-  const out = [line(['district', 'population', 'area_km2', 'needs_met_median', 'green_percent_median', ...services.flatMap((s) => [`within_norm_${s.id}`, `median_walk_m_${s.id}`])])];
+  const c = json(join(dir, 'city.json')), transit = json(join(dir, 'transit.json')).districts, services = ordered(c.services);
+  const share = (levels: number[]) => { const all = levels.reduce((a, b) => a + b, 0); return levels.map((v) => (v / all).toFixed(3)); };
+  const out = [line(['district', 'population', 'area_km2', 'needs_met_median', 'green_percent_median', ...services.flatMap((s) => [`within_norm_${s.id}`, `median_walk_m_${s.id}`]), ...[0, 1, 2, 3, 4, 5, 6].map((l) => `transit_level_${l}`)])];
   for (const [name, d] of Object.entries<any>(c.districts)) {
-    out.push(line([name, d.population, d.area_km2, d.needs_median, d.green_median, ...services.flatMap((s: any) => [s.districts[name].within, s.districts[name].median_m])]));
+    out.push(line([name, d.population, d.area_km2, d.needs_median, d.green_median, ...services.flatMap((s: any) => [s.districts[name].within, s.districts[name].median_m]), ...share(transit[name].levels)]));
   }
   return out.join('\r\n') + '\r\n';
 }

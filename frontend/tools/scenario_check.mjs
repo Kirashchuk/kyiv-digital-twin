@@ -1,4 +1,4 @@
-// Наскрізна перевірка головного шляху: адреса → паспорт будинку (і його сторінка для друку) → де бракує → таблиці міста →
+// Наскрізна перевірка головного шляху: адреса → паспорт будинку (транспорт поруч, сторінка для друку) → де бракує → транспортна доступність міста → таблиці міста →
 // підказані місця → готове обґрунтування → пілотний вхід і збережена пропозиція;
 // гри (новий об'єкт і знесення змінюють показники й карту, а поза грою місто лишається справжнім);
 // і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
@@ -57,6 +57,9 @@ if (part('main')) {
   }
   await page.waitForSelector('.passport .svc-row', { timeout: STEP }).catch(() => {});
   check('паспорт будинку', await page.locator('.passport .svc-row').count() === 13, `${await text(page, '#bld-title')}, послуг: ${await page.locator('.svc-row').count()}`);
+  await page.waitForSelector('#b-stops', { timeout: STEP }).catch(() => {});
+  const ride = await page.evaluate(() => ({ level: document.querySelector('.lvl b')?.textContent, rides: document.querySelectorAll('#b-transit .rides li').length }));
+  check('транспортна доступність будинку', /^[1-6]$/.test(ride.level ?? '') && ride.rides > 0, `рівень ${ride.level}, маршрутів ${ride.rides}`);
   await page.click('#b-lines', { timeout: STEP }).catch(() => {});
   const ways = await page.waitForFunction(() => window.__kdt.state.overlay?.lines.filter((l) => l.path.length > 2).length, null, { timeout: STEP }).then((h) => h.jsonValue(), () => 0);
   check('шляхи пішохідною мережею', ways > 0, `${ways}`);
@@ -70,6 +73,10 @@ if (part('main')) {
   await page.click('#rail [data-tab=data]');
   await page.waitForSelector('[data-cell]', { timeout: STEP }).catch(() => {});
   check('матриця районів', await page.locator('[data-cell]').count() === 130);
+
+  await page.click('[data-topic=transport]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#d-lv', { timeout: STEP }).catch(() => {});
+  check('транспортна доступність на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'transit' && document.querySelectorAll('#d-tr .bar').length === 27, null, { timeout: STEP }).then(() => true, () => false), await text(page, '#d-tr .stat'));
 
   // 3) таблиці міста: відкрити, знайти, побачити на карті
   await page.click('[data-topic=tables]', { timeout: STEP }).catch(() => {});
