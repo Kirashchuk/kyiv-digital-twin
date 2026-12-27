@@ -1,5 +1,5 @@
 // «Стратегія»: профіль міста й 10 районів за шістьма напрямами (tools/build_profile.py → access/profile.json).
-// Вигляд «Стан» порівнює із середнім по місту; цілі міста — в ui/goals.ts. Описові показники (щільність, промземлі) не оцінюються.
+// Вигляд «Стан» порівнює із середнім по місту; цілі міста — в ui/goals.ts, зміни в часі — в ui/changes.ts. Описові показники (щільність, промземлі) не оцінюються.
 import { districtNames, loadCity, loadHistory, loadProfile, plural, type City } from '../access';
 import { BAND, hexRgb, paintDistricts, paintGreen, paintNeeds, paintService, paintTransit, paintTypes } from '../paint';
 import { edge, notable, num, short, sides, toCsv, withUnit, type History, type Indicator, type Profile } from '../profile-core';
@@ -14,17 +14,17 @@ let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
 /** Вигляди вкладки; кожен малює себе в #s-body. */
-const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі']];
+const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['changes', 'Зміни']];
 let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
 const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 
-/** Посилання: ?s=Оболонський, порожнє — усе місто; &v=goals — вигляд. */
+/** Посилання: ?s=Оболонський, порожнє — усе місто; &v=goals чи &v=changes — вигляд. */
 export function openProfileLink(name: string, v?: string | null) { link = name; view = VIEWS.some(([id]) => id === v) ? v! : 'state'; }
 
 export async function openStrategy() {
-  if (p && link == null) { if (!state.paint) { if (view === 'state') start(); else render(); } return; }
+  if (p && link == null) { if (!state.paint) { if (view === 'goals') render(); else start(); } return; }
   if (!p) {
     root().innerHTML = '<p class="hint">Завантажую профіль…</p>';
     try { [p, city, past] = await Promise.all([loadProfile(), loadCity(), loadHistory()]); } catch (e: any) { root().innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -34,7 +34,7 @@ export async function openStrategy() {
 }
 
 /** Перший погляд на карту: загальна забезпеченість послугами. */
-const start = () => { if (view === 'state') show(p!.indicators.find((i) => i.id === 'many')!); };
+const start = () => { if (view === 'state') show(p!.indicators.find((i) => i.id === 'many')!); else if (view === 'changes') void import('./changes').then((m) => m.paintGreenChange()).catch((e) => toast(e.message)); };
 
 function fit() {
   const b = k ? city.districts[p!.districts[k - 1]].bounds : null;
@@ -69,6 +69,7 @@ function render() {
   };
   const body = document.getElementById('s-body')!;
   if (view === 'goals') renderGoals(body, d, k, show).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+  else if (view === 'changes') void import('./changes').then((m) => { if (body.isConnected) return m.renderChanges(body, d, past, k); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else renderState(body, d);
 }
 
@@ -80,7 +81,7 @@ function renderState(body: HTMLElement, d: Profile) {
     <p class="hint">Мешканці й будинки станом на ${day(d.dates.buildings)}, розклад транспорту на ${day(d.dates.transit)}. ${esc(d.population_note)} Мешканців розподілено за площею житла, тож усі частки є оцінкою.</p>`;
   body.querySelectorAll<HTMLElement>('[data-ind]').forEach((b) => b.addEventListener('click', () => show(d.indicators.find((i) => i.id === b.dataset.ind)!)));
   body.querySelectorAll<HTMLElement>('[data-to]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.to!)));
-  document.getElementById('s-csv')!.onclick = download;
+  document.getElementById('s-csv')!.onclick = () => saveCsv(toCsv(d), `kyiv-profil-${d.month}.csv`);
 }
 
 function saved() {
@@ -124,10 +125,10 @@ function one(d: Profile) {
     <div class="row"><button class="ghost" data-to="0">Порівняти всі райони</button></div>`;
 }
 
-function download() {
+export function saveCsv(text: string, name: string) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff', toCsv(p!)], { type: 'text/csv;charset=utf-8' }));
-  a.download = `kyiv-profil-${p!.month}.csv`;
+  a.href = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
