@@ -88,6 +88,10 @@ if (part('main')) {
   check('показник районів на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:density', null, { timeout: STEP }).then(() => true, () => false), await text(page, '#legend b'));
   await page.selectOption('#s-dist', { label: 'Оболонський' }, { timeout: STEP }).catch(() => {});
   check('профіль району', await page.locator('.district tbody tr:not(.dir)').count() === 18 && await page.locator('.sides li').count() > 0, await text(page, '.sides'));
+  await page.click('#tab-strategy [data-view=changes]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#s-body .places li', { timeout: STEP }).catch(() => {});
+  check('зміни в часі: зелень району й карта', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'change:green', null, { timeout: STEP }).then(() => true, () => false)
+    && await page.locator('#s-body .col').count() === 5 && await page.locator('#s-body .places li').count() > 0, await text(page, '#s-body .stat'));
   await page.click('#rail [data-tab=data]', { timeout: STEP }).catch(() => {});
 
   // 3) таблиці міста: відкрити, знайти, побачити на карті

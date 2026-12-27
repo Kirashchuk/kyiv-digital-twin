@@ -10,7 +10,11 @@ export interface Profile {
   generated_at: string; month: string; districts: string[]; directions: [string, string][]; indicators: Indicator[];
   stale: string[]; dates: { buildings: string; transit: string }; population_note: string;
 }
-export interface History { districts: string[]; months: { month: string; date: string; values: Record<string, number[]>; stale: string[] }[] }
+export interface Month {
+  month: string; date: string; values: Record<string, number[]>; stale: string[];
+  counts?: Record<string, number>;               // скільки об'єктів послуги було тоді в джерелі
+}
+export interface History { districts: string[]; bits?: string[]; months: Month[] }
 
 /** Розкид районів навколо значення міста: спільна міра, щоб порівнювати відсотки з іншими одиницями. */
 export const spread = (i: Indicator) => Math.sqrt(i.values.slice(1).reduce((s, v) => s + (v - i.values[0]) ** 2, 0) / (i.values.length - 1)) || 1;

@@ -12,12 +12,14 @@ const MONTHS = ['січня', 'лютого', 'березня', 'квітня', 
 let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
+const VIEWS: [string, string][] = [['state', 'Стан'], ['changes', 'Зміни']];
+let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
 const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 
-/** Посилання на профіль: ?s=Оболонський, порожнє — усе місто. */
-export function openProfileLink(name: string) { link = name; }
+/** Посилання на профіль: ?s=Оболонський, порожнє — усе місто; ?s=…&v=changes — зміни в часі. */
+export function openProfileLink(name: string, v?: string | null) { link = name; view = VIEWS.some(([id]) => id === v) ? v! : 'state'; }
 
 export async function openStrategy() {
   if (p && link == null) { if (!state.paint) start(); return; }
@@ -30,7 +32,7 @@ export async function openStrategy() {
 }
 
 /** Перший погляд на карту: загальна забезпеченість послугами. */
-const start = () => show(p!.indicators.find((i) => i.id === 'many')!);
+const start = () => (view === 'changes' ? void import('./changes').then((m) => m.paintFirst(p!, past)) : show(p!.indicators.find((i) => i.id === 'many')!));
 
 function fit() {
   const b = k ? city.districts[p!.districts[k - 1]].bounds : null;
@@ -52,18 +54,21 @@ const pick = (n: number) => { k = n; render(); fit(); document.getElementById('p
 function render() {
   const d = p!;
   root().innerHTML = `<h1>Стратегічний профіль</h1>
+    <div class="pills" role="tablist">${VIEWS.map(([id, t]) => `<button role="tab" data-view="${id}" aria-selected="${id === view}">${t}</button>`).join('')}</div>
     <label class="inline">Територія<select id="s-dist"><option value="0">Усі райони</option>${d.districts.map((n, i) => `<option value="${i + 1}" ${i + 1 === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-    ${k ? one(d) : all(d)}
+    <div id="s-body">${view === 'state' ? (k ? one(d) : all(d)) : ''}</div>
     <div class="row"><button id="s-csv" class="ghost">Таблиця CSV</button><button id="s-link" class="ghost">Скопіювати посилання</button></div>
-    ${saved()}
+    ${view === 'state' ? saved() : ''}
     <p class="hint">Мешканці й будинки станом на ${day(d.dates.buildings)}, розклад транспорту на ${day(d.dates.transit)}. ${esc(d.population_note)} Мешканців розподілено за площею житла, тож усі частки є оцінкою.</p>`;
   (document.getElementById('s-dist') as HTMLSelectElement).onchange = (e) => pick(+(e.target as HTMLSelectElement).value);
   root().querySelectorAll<HTMLElement>('[data-ind]').forEach((b) => b.addEventListener('click', () => show(d.indicators.find((i) => i.id === b.dataset.ind)!)));
   root().querySelectorAll<HTMLElement>('[data-to]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.to!)));
-  document.getElementById('s-csv')!.onclick = download;
+  root().querySelectorAll<HTMLElement>('[data-view]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view!; render(); start(); }));
+  if (view === 'changes') void import('./changes').then((m) => { if (view === 'changes') return m.renderChanges(document.getElementById('s-body')!, d, past, k); });
+  document.getElementById('s-csv')!.onclick = () => (view === 'changes' ? void import('./changes').then((m) => m.downloadChanges(d, past)) : saveCsv(toCsv(d), `kyiv-profil-${d.month}.csv`));
   document.getElementById('s-link')!.onclick = async () => {
     const u = new URL(location.href);
-    u.search = `?s=${k ? encodeURIComponent(d.districts[k - 1]) : ''}`; u.hash = '';
+    u.search = `?s=${k ? encodeURIComponent(d.districts[k - 1]) : ''}${view === 'state' ? '' : `&v=${view}`}`; u.hash = '';
     try { await navigator.clipboard.writeText(u.href); toast('Посилання на профіль скопійовано'); } catch { toast(u.href, 8000); }
   };
 }
@@ -109,10 +114,10 @@ function one(d: Profile) {
     <div class="row"><button class="ghost" data-to="0">Порівняти всі райони</button></div>`;
 }
 
-function download() {
+export function saveCsv(text: string, name: string) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff', toCsv(p!)], { type: 'text/csv;charset=utf-8' }));
-  a.download = `kyiv-profil-${p!.month}.csv`;
+  a.href = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

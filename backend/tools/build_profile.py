@@ -13,7 +13,9 @@
 
 Пише у frontend/public/access/:
   profile.json — визначення показників, значення міста й районів, джерела й дати;
-  history.json — по одному запису на місяць: {"month": …, "date": …, "values": {показник: [місто, район 1…10]}, "stale": […]}.
+  history.json — bits (порядок бітів у файлах months) і по одному запису на місяць: {"month": …, "date": …, "values": {показник: [місто, район 1…10]}, "stale": […],
+                 "counts": {послуга: скільки об'єктів було в джерелі}};
+  months/<місяць>.kdt — те саме по будинках, щоб показати, де саме змінилося (tools/months.py).
 
 Якщо джерело недоступне, показник рахується з попередніх опублікованих відстаней і потрапляє в `stale`; у перші дні
 місяця запис тоді відкладається до наступної ночі.
@@ -36,7 +38,7 @@ import numpy as np
 import shapely
 
 from app.config import settings
-from tools import walk
+from tools import months, walk
 from tools.build_transit import ACCESS, buildings
 from tools.services import (SERVICES, SNAPSHOT_OF, green_polygons, osm_points, recycling_points, snapshot_points, step_free_shelters)
 
@@ -193,13 +195,15 @@ def main(argv: list[str]) -> None:
 
     pts, stale = fresh_points({s["id"]: s["count"] for s in city["services"]})
     net = walk.read(ACCESS / "walk.kdt")
-    d = distances({**pts, "step_free": step_free_shelters()}, net, px, py)
+    pts["step_free"] = step_free_shelters()
+    d = distances(pts, net, px, py)
     d.update({sid: published(sid, oids) for sid in stale})
     norm = {s["id"]: norm_of(s, level) for s in SERVICES}
     ok = {sid: d[sid] <= norm[sid] for sid in norm}
 
     v: dict[str, list[float]] = {i["id"]: share(ok[i["service"]]) for i in INDICATORS if "service" in i}
-    v["step_free"] = share(d["step_free"] <= norm["shelter"])
+    step_free = d["step_free"] <= norm["shelter"]
+    v["step_free"] = share(step_free)
     v["many"] = share(sum(m.astype(int) for m in ok.values()) >= MANY)
     v["old_housing"], v["tall_housing"] = share(typ == OLD_TYPE), share(typ == TALL_TYPE)
     area = [city["districts"][x]["area_km2"] for x in names]
@@ -235,10 +239,13 @@ def main(argv: list[str]) -> None:
     profile = {"generated_at": now.isoformat(timespec="seconds"), "month": month, "districts": names, "directions": DIRECTIONS,
                "indicators": out, "stale": stale,
                "dates": {"buildings": city["generated_at"][:10], "transit": tr["day"]}, "population_note": city["population_note"]}
-    record = {"month": month, "date": now.date().isoformat(), "values": {i["id"]: i["values"] for i in out}, "stale": stale}
+    record = {"month": month, "date": now.date().isoformat(), "values": {i["id"]: i["values"] for i in out}, "stale": stale,
+              "counts": {**{s["id"]: s["count"] for s in city["services"]}, **{sid: len(p) for sid, p in pts.items()}}}
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
     PROFILE.write_text(dump(profile), encoding="utf-8")
-    HISTORY.write_text(dump(put_month({"districts": names, **history}, record)), encoding="utf-8")
+    HISTORY.write_text(dump(put_month({"districts": names, **history, "bits": months.BITS}, record)), encoding="utf-8")
+    kb = months.write(month, months.pack({**ok, "step_free": step_free}, res, oids, n)) / 1024
+    print(f"Запис по будинках за {month}: {kb:.0f} КБ")
     for i in out:
         print(f"{i['title'][:36]:36} {i['values'][0]:>8} | " + " ".join(f"{x:>7}" for x in i["values"][1:]))
     print(f"Застарілі: {stale or 'немає'}; {time.time() - t0:.0f} с")

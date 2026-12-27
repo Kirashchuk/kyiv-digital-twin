@@ -3,6 +3,7 @@
 import { api } from './api';
 import { fetchKdt } from './kdt';
 import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
+import type { GreenHistory } from './change-core';
 import type { History, Profile } from './profile-core';
 import type { WalkNet } from './walk-core';
 
@@ -172,6 +173,20 @@ export async function transitOf(h: Home): Promise<HomeTransit | null> {
 export const loadProfile = once<Profile>(() => json('profile.json'));
 /** Ті самі показники за минулі місяці, по запису на місяць. */
 export const loadHistory = once<History>(() => json('history.json'));
+const months = new Map<string, Promise<{ bits: Uint16Array; level: Uint8Array }>>();
+/** Один місяць по будинках (tools/months.py): біти послуг у межах норми за History.bits і рівень транспорту + 1. */
+export function loadMonth(month: string) {
+  let p = months.get(month);
+  if (!p) {
+    p = fetchKdt(`${DIR}months/${month}.kdt`).then((raw) => { const n = raw.length / 3; return { bits: new Uint16Array(raw.slice(0, 2 * n).buffer), level: raw.subarray(2 * n) }; });
+    p.catch(() => months.delete(month));
+    months.set(month, p);
+  }
+  return p;
+}
+/** Стійкі зміни зелені за знімками Sentinel-2 (tools/build_green_history.py): суми й місця; по будинках — 128 + зміна в пунктах, 0 — нежитлова. */
+export const loadGreenHistory = once<GreenHistory>(() => json('green-history.json'));
+export const loadGreenChange = once<Uint8Array>(() => fetchKdt(`${DIR}green-change.kdt`));
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
