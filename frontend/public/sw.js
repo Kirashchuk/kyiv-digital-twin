@@ -5,7 +5,8 @@
 //   вантажилися б заново. Кеш скидається, коли змінюється знімок будівель чи вулиць (параметр t).
 // * збірка застосунку (/assets/*, з хешем у назві), дані доступності (access/*), колір землі, зелень і колонки
 //   *.kdt — спершу кеш: вони змінюються лише разом зі збіркою, а кеш застосунку має її номер;
-// * сторінка, каталог і знімки (static-data, snapshots — маршрути й точкові шари, meta.json, вигляд і рельєф
+// * сторінка — спершу мережа (до 3 с), тож нова версія сайту видна з першого відкриття; без мережі — з кешу;
+// * каталог і знімки (static-data, snapshots — маршрути й точкові шари, meta.json, вигляд і рельєф
 //   будівель tiles/buildings/*.bin|json) — кеш одразу, оновлення у фоні.
 // Зовнішні джерела (ГІС Києва, Open-Meteo, підкладка) не кешуються — вони живі.
 const params = new URL(self.location.href).searchParams;
@@ -28,10 +29,11 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.endsWith('.pmtiles')) { event.respondWith(rangeCached(req)); return; }
   if (url.pathname.includes('/assets/') || url.pathname.includes('/access/') || /\/tiles\/(green|ground)\//.test(url.pathname) || url.pathname.endsWith('.kdt')) { event.respondWith(cacheFirst(req)); return; }
   if (url.pathname.includes('/static-data/') || url.pathname.includes('/snapshots/') || url.pathname.endsWith('meta.json')
-      || (url.pathname.includes('/tiles/buildings/') && /\.(bin|json)$/.test(url.pathname))
-      || req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
+      || (url.pathname.includes('/tiles/buildings/') && /\.(bin|json)$/.test(url.pathname))) {
     event.respondWith(staleWhileRevalidate(req, event));
+    return;
   }
+  if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) event.respondWith(pageFresh(req, event));
 });
 
 async function rangeCached(req) {
@@ -64,9 +66,22 @@ async function cacheFirst(req) {
   return resp;
 }
 
+/** Сторінка: свіжа, якщо мережа відповіла за 3 с, інакше з кешу (а свіжа збережеться на наступний раз). */
+async function pageFresh(req, event) {
+  const cache = await caches.open(APP), key = req.url.split(/[?#]/)[0];
+  const update = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(async (resp) => {
+    if (resp.ok) await cache.put(key, resp.clone());
+    return resp;
+  });
+  event.waitUntil(update.catch(() => {}));
+  const late = new Promise((done) => { setTimeout(done, 3000); });
+  const resp = await Promise.race([update.catch(() => null), late]);
+  return resp ?? (await cache.match(key)) ?? update;
+}
+
 async function staleWhileRevalidate(req, event) {
   const cache = await caches.open(APP);
-  const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+  const hit = await cache.match(req);
   const update = fetch(req).then(async (resp) => {
     if (resp.ok) await cache.put(req, resp.clone());
     return resp;

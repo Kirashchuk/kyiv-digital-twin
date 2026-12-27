@@ -25,8 +25,9 @@ let failed = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'ЗБІЙ'} ${name}${info ? `: ${info}` : ''}`); if (!ok) failed++; };
 
 /** Сторінка й лічильник власного трафіку: текстові файли рахуються стисненими, як їх віддає GitHub Pages. */
-async function open(options, query) {
+async function open(options, query, init) {
   const ctx = await b.newContext({ ...options, serviceWorkers: 'block' });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   const traffic = { kb: 0 };
   page.on('pageerror', (e) => check('помилка сторінки', false, e.message));
@@ -155,9 +156,14 @@ if (part('game')) {
 
 // ------------------------------------------------------------------ телефон: бюджет трафіку
 if (part('phone')) {
-  const { page, traffic, close } = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: ci ? 1 : 3, isMobile: true, hasTouch: true }, '#15.2/50.4525/30.5165/-20/57');
+  // як iPhone: Safari каже про 4 ядра й нічого про пам'ять; такий телефон має отримати повну сцену
+  const { page, traffic, close } = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: ci ? 1 : 3, isMobile: true, hasTouch: true }, '#15.2/50.4525/30.5165/-20/57', () => {
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 4 });
+    Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => undefined });
+  });
   await page.waitForTimeout(6000);
   check('перше відкриття на телефоні ≤ 2,3 МБ', traffic.kb <= 2300, `${Math.round(traffic.kb)} КБ без підкладки`);
+  check('iPhone отримує повну сцену', await page.waitForFunction(() => window.__kdt.deck.scene.active, null, { timeout: STEP, polling: 300 }).then(() => true, () => false));
   const start = traffic.kb;
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdt:passport', { detail: 100000 })));
   await page.waitForSelector('.passport .svc-row', { timeout: STEP }).catch(() => {});

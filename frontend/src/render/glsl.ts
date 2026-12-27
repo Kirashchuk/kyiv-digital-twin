@@ -72,10 +72,10 @@ const FS = /* glsl */ `\
 ${BLOCK}
 uniform highp sampler2DShadow kdt_sunMap0;
 uniform highp sampler2DShadow kdt_sunMap1;
-uniform sampler2D kdt_open0;
-uniform sampler2D kdt_open1;
-uniform sampler2D kdt_skyMap;
-uniform sampler2D kdt_lampMap;
+uniform highp sampler2D kdt_open0;
+uniform highp sampler2D kdt_open1;
+uniform highp sampler2D kdt_skyMap;
+uniform highp sampler2D kdt_lampMap;
 ${COMMON_FS}
 /** Шум кадру: інший у кожному повторі нерухомого кадру, тож у складеному зображенні зникає. */
 float kdt_dither() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + kdt.view.z * 0.61803399); }
