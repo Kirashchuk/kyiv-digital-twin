@@ -3,6 +3,7 @@
 import { api } from './api';
 import { fetchKdt } from './kdt';
 import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
+import type { Goals } from './goals-core';
 import type { History, Profile } from './profile-core';
 import type { WalkNet } from './walk-core';
 
@@ -172,6 +173,8 @@ export async function transitOf(h: Home): Promise<HomeTransit | null> {
 export const loadProfile = once<Profile>(() => json('profile.json'));
 /** Ті самі показники за минулі місяці, по запису на місяць. */
 export const loadHistory = once<History>(() => json('history.json'));
+/** Цілі міста з Плану заходів і факт зі звіту; файл ведеться вручну, бо документи скановані. */
+export const loadGoals = once<Goals>(() => json('goals.json'));
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;

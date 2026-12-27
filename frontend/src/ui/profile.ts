@@ -1,10 +1,11 @@
 // «Стратегія»: профіль міста й 10 районів за шістьма напрямами (tools/build_profile.py → access/profile.json).
-// Порівняння йде із середнім по місту: цілей міста тут поки немає. Описові показники (щільність, промземлі) не оцінюються.
+// Вигляд «Стан» порівнює із середнім по місту; цілі міста — в ui/goals.ts. Описові показники (щільність, промземлі) не оцінюються.
 import { districtNames, loadCity, loadHistory, loadProfile, plural, type City } from '../access';
 import { BAND, hexRgb, paintDistricts, paintGreen, paintNeeds, paintService, paintTransit, paintTypes } from '../paint';
 import { edge, notable, num, short, sides, toCsv, withUnit, type History, type Indicator, type Profile } from '../profile-core';
 import { esc, state, toast } from '../state';
 import { inkOn, ramp } from './charts';
+import { renderGoals } from './goals';
 
 const GOOD = hexRgb(BAND.best), BAD = hexRgb(BAND.worst);
 const CITY = [[30.38, 50.37], [30.69, 50.53]];
@@ -12,15 +13,18 @@ const MONTHS = ['січня', 'лютого', 'березня', 'квітня', 
 let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
+/** Вигляди вкладки; кожен малює себе в #s-body. */
+const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі']];
+let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
 const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 
-/** Посилання на профіль: ?s=Оболонський, порожнє — усе місто. */
-export function openProfileLink(name: string) { link = name; }
+/** Посилання: ?s=Оболонський, порожнє — усе місто; &v=goals — вигляд. */
+export function openProfileLink(name: string, v?: string | null) { link = name; view = VIEWS.some(([id]) => id === v) ? v! : 'state'; }
 
 export async function openStrategy() {
-  if (p && link == null) { if (!state.paint) start(); return; }
+  if (p && link == null) { if (!state.paint) { if (view === 'state') start(); else render(); } return; }
   if (!p) {
     root().innerHTML = '<p class="hint">Завантажую профіль…</p>';
     try { [p, city, past] = await Promise.all([loadProfile(), loadCity(), loadHistory()]); } catch (e: any) { root().innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -30,7 +34,7 @@ export async function openStrategy() {
 }
 
 /** Перший погляд на карту: загальна забезпеченість послугами. */
-const start = () => show(p!.indicators.find((i) => i.id === 'many')!);
+const start = () => { if (view === 'state') show(p!.indicators.find((i) => i.id === 'many')!); };
 
 function fit() {
   const b = k ? city.districts[p!.districts[k - 1]].bounds : null;
@@ -52,20 +56,31 @@ const pick = (n: number) => { k = n; render(); fit(); document.getElementById('p
 function render() {
   const d = p!;
   root().innerHTML = `<h1>Стратегічний профіль</h1>
+    <div class="pills" role="tablist">${VIEWS.map(([id, t]) => `<button role="tab" data-view="${id}" aria-selected="${id === view}">${t}</button>`).join('')}</div>
     <label class="inline">Територія<select id="s-dist"><option value="0">Усі райони</option>${d.districts.map((n, i) => `<option value="${i + 1}" ${i + 1 === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-    ${k ? one(d) : all(d)}
-    <div class="row"><button id="s-csv" class="ghost">Таблиця CSV</button><button id="s-link" class="ghost">Скопіювати посилання</button></div>
-    ${saved()}
-    <p class="hint">Мешканці й будинки станом на ${day(d.dates.buildings)}, розклад транспорту на ${day(d.dates.transit)}. ${esc(d.population_note)} Мешканців розподілено за площею житла, тож усі частки є оцінкою.</p>`;
+    <div id="s-body"></div>
+    <div class="row"><button id="s-link" class="ghost">Скопіювати посилання</button></div>`;
   (document.getElementById('s-dist') as HTMLSelectElement).onchange = (e) => pick(+(e.target as HTMLSelectElement).value);
-  root().querySelectorAll<HTMLElement>('[data-ind]').forEach((b) => b.addEventListener('click', () => show(d.indicators.find((i) => i.id === b.dataset.ind)!)));
-  root().querySelectorAll<HTMLElement>('[data-to]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.to!)));
-  document.getElementById('s-csv')!.onclick = download;
+  root().querySelectorAll<HTMLElement>('[data-view]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view!; render(); start(); }));
   document.getElementById('s-link')!.onclick = async () => {
     const u = new URL(location.href);
-    u.search = `?s=${k ? encodeURIComponent(d.districts[k - 1]) : ''}`; u.hash = '';
+    u.search = `?s=${k ? encodeURIComponent(d.districts[k - 1]) : ''}${view === 'state' ? '' : `&v=${view}`}`; u.hash = '';
     try { await navigator.clipboard.writeText(u.href); toast('Посилання на профіль скопійовано'); } catch { toast(u.href, 8000); }
   };
+  const body = document.getElementById('s-body')!;
+  if (view === 'goals') renderGoals(body, d, k, show).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+  else renderState(body, d);
+}
+
+// ------------------------------------------------------------------ вигляд «Стан»
+function renderState(body: HTMLElement, d: Profile) {
+  body.innerHTML = `${k ? one(d) : all(d)}
+    <div class="row"><button id="s-csv" class="ghost">Таблиця CSV</button></div>
+    ${saved()}
+    <p class="hint">Мешканці й будинки станом на ${day(d.dates.buildings)}, розклад транспорту на ${day(d.dates.transit)}. ${esc(d.population_note)} Мешканців розподілено за площею житла, тож усі частки є оцінкою.</p>`;
+  body.querySelectorAll<HTMLElement>('[data-ind]').forEach((b) => b.addEventListener('click', () => show(d.indicators.find((i) => i.id === b.dataset.ind)!)));
+  body.querySelectorAll<HTMLElement>('[data-to]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.to!)));
+  document.getElementById('s-csv')!.onclick = download;
 }
 
 function saved() {
