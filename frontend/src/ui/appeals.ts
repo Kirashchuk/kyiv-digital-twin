@@ -51,7 +51,7 @@ function theme(r: Row, k: number, p: Profile, goals: Goal[], months: string[], m
   return `<details class="goals theme" name="appeal-theme" data-theme="${r.theme.id}" ${r.theme.id === opened ? 'open' : ''}><summary><span>${esc(r.theme.title)}</span><span>${value}</span>
       <div class="load" aria-hidden="true"><i style="width:${(100 * r.count / most).toFixed(1)}%"></i></div></summary>
     <p>${count(r.count)} звернень за рік, ${pct(r.share)} від усіх. ${order ? `Найчастіше ${order.slice(0, 2).map((o) => `${esc(o.name)} (${rate(o.v)})`).join(' і ')}, у місті ${rate(r.rate![0])} на 1000 мешканців.` : 'Район у цих зверненнях здебільшого не вказано, тож на карті їх немає.'}</p>
-    <div class="months" role="img" aria-label="${esc(r.months.map((n, i) => `${monthName(months[i])}: ${n}`).join(', '))}">${r.months.map((n, i) => `<i style="height:${Math.max(2, 100 * n / peak).toFixed(0)}%" data-tip="${esc(`${monthName(months[i])}: ${num(n, 0)}`)}"></i>`).join('')}</div>
+    <div class="monthly" role="img" aria-label="${esc(r.months.map((n, i) => `${monthName(months[i])}: ${n}`).join(', '))}">${r.months.map((n, i) => `<i style="height:${Math.max(2, 100 * n / peak).toFixed(0)}%" data-tip="${esc(`${monthName(months[i])}: ${num(n, 0)}`)}"></i>`).join('')}</div>
     <p class="ends"><span>${monthName(months[0])}</span><span>${monthName(months[months.length - 1])}</span></p>
     <p class="hint">Найчастіше: ${r.top.map(([t, n]) => `${esc(low(t).replace(/хвп/gi, 'холодної води').replace(/гвп/gi, 'гарячої води'))} (${count(n)})`).join('; ')}.</p>
     <h3>Що про це у стратегії міста</h3>
