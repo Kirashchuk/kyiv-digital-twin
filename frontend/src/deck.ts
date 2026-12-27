@@ -13,7 +13,8 @@ import type * as maplibregl from 'maplibre-gl';
 import type { LayerMeta } from './api';
 import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
-import { lowerQuality, pixelRatio, quality, qualityLevel } from './quality';
+import { tooSlow } from './device';
+import { lowerQuality, pixelRatio, quality, qualityChoice, qualityLevel } from './quality';
 import { emit, state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
 import { sceneOn } from './render/mode';
@@ -372,7 +373,7 @@ export class DeckController {
       const dt = (performance.now() - t0) / 1000;
       if (dt < 1.5 || !settled || document.hidden || navigator.webdriver) return;
       const fps = frames / dt;
-      slow = fps < (this.antialias ? 40 : 28) ? slow + 1 : 0;
+      slow = tooSlow(fps, this.antialias, this.cap) ? slow + 1 : 0;
       if (slow < 2) return;
       slow = 0;
       if (this.antialias) {
@@ -382,7 +383,7 @@ export class DeckController {
       } else if (lowerQuality()) {
         console.info(`Графіку полегшено: ${Math.round(fps)} FPS під час руху карти`);
         this.applyQuality();
-      } else if (state.shadows) {
+      } else if (state.shadows && qualityChoice() === 'auto') {
         localStorage.setItem('kdt.shadows', 'off');
         state.shadows = false;
         emit();
@@ -390,6 +391,27 @@ export class DeckController {
     };
     map.on('movestart', onStart);
     map.on('moveend', onEnd);
+    map.on('idle', () => this.measureCap());
+    window.addEventListener('kdt:quality', () => this.applyQuality());
+  }
+
+  /** Скільки кадрів за секунду дає браузер на нерухомій карті: 60 і більше, а в режимі енергозбереження iPhone — 30. */
+  private cap = 60;
+  private capAt = 0;
+  private measureCap() {
+    const { scene } = this;
+    if (performance.now() - this.capAt < 20_000) return;
+    this.capAt = performance.now();
+    const t: number[] = [];
+    const step = (now: number) => {
+      if (motion.on) { this.capAt = 0; return; }
+      if (scene.active && scene.samples < quality().samples) { requestAnimationFrame(step); return; }   // кадр ще уточнюється
+      t.push(now);
+      if (t.length < 14) { requestAnimationFrame(step); return; }
+      const gaps = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b);
+      this.cap = 1000 / Math.max(gaps[6], 4);
+    };
+    requestAnimationFrame(step);
   }
 
   private pixels = pixelRatio(quality().dpr);
@@ -400,7 +422,8 @@ export class DeckController {
     this.overlay.setProps({ useDevicePixels: p } as any);
   }
   private applyQuality() {
-    if (!quality().shadows) state.shadows = false;
+    const own = localStorage.getItem('kdt.shadows');
+    state.shadows = own ? own !== 'off' : quality().shadows;
     this.map.setPixelRatio(pixelRatio(quality().mapDpr));
     this.setPixels(false);
     refreshTrees();

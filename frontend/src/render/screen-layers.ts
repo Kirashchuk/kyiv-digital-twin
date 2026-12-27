@@ -22,7 +22,7 @@ layout(std140) uniform backdropUniforms {
   vec4 ry;
 } backdrop;
 `;
-const backdropModule: any = { name: 'backdrop', vs: rays, fs: `${rays}uniform sampler2D kdt_ground;\n`, uniformTypes: { r0: 'vec4<f32>', rx: 'vec4<f32>', ry: 'vec4<f32>' } };
+const backdropModule: any = { name: 'backdrop', vs: rays, fs: `${rays}uniform highp sampler2D kdt_ground;\n`, uniformTypes: { r0: 'vec4<f32>', rx: 'vec4<f32>', ry: 'vec4<f32>' } };
 
 const VS = /* glsl */ `#version 300 es
 #define SHADER_NAME kdt-backdrop-vs

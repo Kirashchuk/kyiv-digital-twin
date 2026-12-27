@@ -1,6 +1,7 @@
 // Спільне для всіх вкладок: пошук адреси, світло (час, пора року, тіні, рельєф), погода, джерела даних.
 import { api, type Address } from '../api';
 import { state, emit, esc, modeBadge } from '../state';
+import { chooseQuality, qualityChoice } from '../quality';
 import { setSunDay } from '../sun';
 
 export function initTopbar(onAddress: (a: Address) => void) {
@@ -53,6 +54,9 @@ function initLight() {
   const sh = document.getElementById('btn-shadows') as HTMLInputElement;
   sh.checked = state.shadows;
   sh.addEventListener('change', () => { state.shadows = sh.checked; localStorage.setItem('kdt.shadows', sh.checked ? 'on' : 'off'); emit(); });
+  const gfx = document.getElementById('graphics') as HTMLSelectElement;
+  gfx.value = qualityChoice();
+  gfx.addEventListener('change', () => { chooseQuality(gfx.value); window.dispatchEvent(new CustomEvent('kdt:quality')); sh.checked = state.shadows; });
   const terr = document.getElementById('btn-terrain') as HTMLInputElement;
   terr.addEventListener('change', () => { state.terrain = terr.checked; emit(); });
 }

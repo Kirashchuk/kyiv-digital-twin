@@ -151,7 +151,8 @@ void main() {
   vec2 q = uv - 0.5;
   c *= 1.0 - dot(q, q) * 0.42;
   c = max(mix(vec3(l(c)), c, 1.1), 0.0);                       // трохи більше кольору й контрасту, як у знімку з камери
-  c *= 1.0 + 0.6 * exp(-kdt_lum(c) * 11.0);                      // камера «підтягує» тіні: у дворах видно деталі
+  float dim = exp(-kdt_lum(c) * 9.0);                          // камера «підтягує» тіні: у дворах і на вузьких вулицях видно деталі
+  c = mix(c, vec3(kdt_lum(c)), 0.3 * dim) * (1.0 + 1.15 * dim);
   c = kdt_tonemap(0.17 * pow(c / 0.17, vec3(1.05)));
   o = vec4(c + (kdt_hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
   gl_FragDepth = texture(uD, uv).r;
@@ -197,7 +198,6 @@ export class Scene {
     this.device = device; this.deck = deck;
     const gl = (this.gl = device.gl as WebGL2RenderingContext);
     support.float = !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
-    if (!support.float) queueMicrotask(emit);                    // підкладка вже чекає на повну сцену: повернути їй звичайний вигляд
     this.tex = {}; this.fbo = {}; this.programs = {};
     this.near = region(); this.far = region(); this.seen = ''; this.skyKey = NaN; this.mapSize = [0, 0];
     this.vao = gl.createVertexArray();
@@ -209,6 +209,8 @@ export class Scene {
     this.tex.noShadow = t('depth24plus', 1, 1, true, COMPARE);
     this.tex.sky = t('rgba16float', SKY_W, SKY_H);
     this.clearDepth(this.tex.noShadow);
+    support.float &&= this.probe();
+    if (!support.float) queueMicrotask(emit);                    // підкладка вже чекає на повну сцену: повернути їй звичайний вигляд
     this.lampKey = -1; this.lampBuffer = gl.createBuffer(); this.lampVao = gl.createVertexArray();
     this.map.triggerRepaint();
   }
@@ -218,6 +220,23 @@ export class Scene {
     for (const t of Object.values(this.tex)) t.destroy();
     for (const { p } of Object.values(this.programs)) this.gl?.deleteProgram(p);
     this.tex = {}; this.fbo = {}; this.programs = {}; this.device = null; this.active = false;
+  }
+  /** Чи справді відеокарта пише й читає яскравість понад 1: краще простіша графіка, ніж чорний екран. */
+  private probe(): boolean {
+    const gl = this.gl, px = new Uint8Array(4);
+    this.color('probe', 2, 2, 'rgba16float'); this.color('probe8', 2, 2, 'rgba8unorm');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo.probe.handle); gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (complete) {
+      gl.clearColor(3, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 0);
+      this.full('probe', `${HEAD}uniform sampler2D uT;\nvoid main() { o = vec4(texture(uT, uv).rgb * 0.25, 1.0); }`, 'probe8', { uT: this.tex.probe }, {});
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo.probe8.handle);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const ok = complete && Math.abs(px[0] - 191) < 4 && Math.abs(px[1] - 32) < 4;
+    if (!ok) console.warn('Повна сцена недоступна на цій відеокарті', complete, [...px]);
+    return ok;
   }
   private clearDepth(texture: any) {
     const f = this.device.createFramebuffer({ width: 1, height: 1, depthStencilAttachment: texture });
