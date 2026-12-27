@@ -99,6 +99,10 @@ if (part('main')) {
   await page.waitForSelector('.theme', { timeout: STEP }).catch(() => {});
   await page.click('[data-theme=lift] summary', { timeout: STEP }).catch(() => {});
   check('звернення на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:appeals-lift', null, { timeout: STEP }).then(() => true, () => false) && await page.locator('.theme').count() === 21, await text(page, '#legend b'));
+  await page.click('#tab-strategy [data-view=changes]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#s-body .places li', { timeout: STEP }).catch(() => {});
+  check('зміни в часі: зелень району й карта', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'change:green', null, { timeout: STEP }).then(() => true, () => false)
+    && await page.locator('#s-body .col').count() === 5 && await page.locator('#s-body .places li').count() > 0, await text(page, '#s-body .stat'));
   await page.click('#rail [data-tab=data]', { timeout: STEP }).catch(() => {});
 
   // 3) таблиці міста: відкрити, знайти, побачити на карті
