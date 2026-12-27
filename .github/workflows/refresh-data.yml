@@ -13,6 +13,7 @@
 #   * стратегічний профіль міста й районів (tools/build_profile.py, ≈1,5 хв) — один запис на місяць: щоночі перевіряється, чи є
 #     запис за поточний місяць, тож пропущений запуск чи недоступне джерело не лишає прогалини; вручну й після перерахунку
 #     доступності запис поточного місяця оновлюється;
+#   * звернення до 1551 (tools/build_appeals.py, ≈20 с на місяць) — щоночі перевіряється, чи є в сумах попередній повний місяць;
 #   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) і вітрини перших
 #     поверхів (tools/build_shopfronts.py, ≈20 с: заклади Overture Maps) — лише вручну.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
@@ -109,6 +110,9 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.profile || inputs.transit || inputs.buildings || inputs.access
         continue-on-error: true   # недоступне джерело відкладає запис на наступну ніч
         run: python -m tools.build_profile ${{ github.event_name == 'schedule' && '--monthly' || '' }}
+      - name: Звернення до 1551 за районами
+        continue-on-error: true   # недоступне джерело відкладає місяць на наступну ніч
+        run: python -m tools.build_appeals
       - name: Контури вулиць і вітрини
         if: github.event_name == 'workflow_dispatch' && inputs.streets
         run: |

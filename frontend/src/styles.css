@@ -121,6 +121,10 @@ button.bar:hover, .bar:hover { background: var(--wash); } .bt { height: 12px; } 
 .goal dl { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0 0 6px; } .goal dl div:last-child { text-align: right; } .goal dt { font-size: 11.5px; color: var(--muted); } .goal dd { margin: 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .goals { margin-top: 0; } .goals summary { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; margin: 10px 0; } .goals summary .split { grid-column: 1 / -1; height: 6px; margin: 5px 0 0; } .goals summary span + span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .goals .district th[scope=row] { width: 100%; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; } .goals .district td { white-space: nowrap; } .goals .district tr + tr > * { border-top: 1px solid var(--line); }
+.match { list-style: none; padding: 0; margin: 6px 0; } .match li { display: grid; grid-template-columns: 56px 1fr; gap: 8px; padding: 6px 0; } .match li + li { border-top: 1px solid var(--line); }
+.theme .load { grid-column: 1 / -1; height: 6px; margin: 5px 0 0; } .theme .load i { display: block; height: 100%; min-width: 2px; border-radius: 2px; background: var(--ink); opacity: .55; } .theme[open] .load i { opacity: 1; }
+.months { display: flex; align-items: flex-end; gap: 3px; height: 64px; margin-top: 10px; } .months i { flex: 1; background: var(--ink); opacity: .55; border-radius: 2px 2px 0 0; } .months i:hover { opacity: 1; }
+.ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin: 4px 0 0; } .theme h3 { font-size: 14px; margin: 12px 0 4px; }
 .matrix button { width: 100%; min-width: 26px; height: 24px; padding: 0; border: 0; border-radius: 3px; font-size: 11.5px; font-variant-numeric: tabular-nums; } .matrix button:hover { outline: 2px solid var(--ink); }
 
 /* таблиці міста */

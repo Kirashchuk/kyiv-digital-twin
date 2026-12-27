@@ -6,14 +6,14 @@ import { BAND } from '../paint';
 import { withUnit, type Indicator, type Profile } from '../profile-core';
 import { esc } from '../state';
 
-const LOOK: Record<State, { label: string; color: string }> = {
+export const LOOK: Record<State, { label: string; color: string }> = {
   met: { label: 'план виконано', color: BAND.best }, near: { label: 'краще, ніж було, але менше за план', color: BAND.far },
   back: { label: 'не краще, ніж було', color: BAND.worst }, none: { label: 'оцінити не можна', color: '#bbb8ae' },
 };
 const URGENT: State[] = ['back', 'near', 'met', 'none'];
 let chosen = '';                                 // ціль, яку показує карта: лишається після зміни району
 
-const dot = (s: State) => `<i class="dot" style="background:${LOOK[s].color}"></i>`;
+export const dot = (s: State) => `<i class="dot" style="background:${LOOK[s].color}"></i>`;
 
 /** p і k — профіль і вибрана територія (0 — усе місто); show малює показник на карті. */
 export async function renderGoals(el: HTMLElement, p: Profile, k: number, showOnMap: (i: Indicator) => void) {

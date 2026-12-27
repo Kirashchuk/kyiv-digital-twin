@@ -5,6 +5,7 @@ import { BAND, hexRgb, paintDistricts, paintGreen, paintNeeds, paintService, pai
 import { edge, notable, num, short, sides, toCsv, withUnit, type History, type Indicator, type Profile } from '../profile-core';
 import { esc, state, toast } from '../state';
 import { inkOn, ramp } from './charts';
+import { renderAppeals } from './appeals';
 import { renderGoals } from './goals';
 
 const GOOD = hexRgb(BAND.best), BAD = hexRgb(BAND.worst);
@@ -14,7 +15,7 @@ let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
 /** Вигляди вкладки; кожен малює себе в #s-body. */
-const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі']];
+const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['appeals', 'Звернення']];
 let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
@@ -69,6 +70,7 @@ function render() {
   };
   const body = document.getElementById('s-body')!;
   if (view === 'goals') renderGoals(body, d, k, show).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+  else if (view === 'appeals') renderAppeals(body, d, k, show).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else renderState(body, d);
 }
 
