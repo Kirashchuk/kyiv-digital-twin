@@ -16,6 +16,7 @@ import { pixelRatio, quality } from './quality';
 import { state, terrainExaggeration } from './state';
 import { applyLook, buildStyle } from './basemap';
 import { daylight, sunTimestamp } from './sun';
+import { sceneOn } from './render/mode';
 
 /** Реалістичний вигляд — поки карта не показує аналіз: на ньому кольори будинків означають дані. */
 export const currentLook = () => (state.realistic && !state.paint ? 'realistic' as const : 'analytic' as const);
@@ -38,7 +39,7 @@ async function loadStyle(): Promise<StyleSpecification | string> {
   try {
     const r = await fetch(TILEJSON_URL, { signal: AbortSignal.timeout(6000) });
     if (r.ok) {
-      const built = buildStyle(currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky);
+      const built = buildStyle(currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky, sceneOn());
       bindings = built.bindings;
       return built.style;
     }
@@ -137,5 +138,5 @@ export function syncMapState(map: maplibregl.Map) {
   setFlood(map, state.floodLevel);
   syncFlatBuildings(map);
   // день/ніч підкладки й неба — за висотою сонця у вибраний час; аналітичний вигляд — темна палітра
-  if (bindings.length) applyLook(map, bindings, currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky);
+  if (bindings.length) applyLook(map, bindings, currentLook(), daylight(sunTimestamp(state.sunMinutes)).sky, sceneOn());
 }

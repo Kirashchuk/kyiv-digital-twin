@@ -2,10 +2,11 @@
 // у дворах, на бульварах і схилах, а не лише в позначених в OSM парках. Самих стовбурів на знімку 10 м не видно, тож
 // точне місце, розмір і порода — правдоподібні, а не виміряні. Дерева не ростуть на будинках, дорогах і воді (маска з
 // контурів будівель і доріг підкладки). Показуються з масштабу 14,5 у радіусі до 2,4 км від центру виду.
-import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type * as maplibregl from 'maplibre-gl';
 import { ensureGreen, greenAt } from './ground';
+import { decorLayers, placeDecor } from './decor';
 import { quality } from './quality';
+import { TreeLayer, type TreeShape } from './render/tree-layer';
 
 export type Tree = { p: [number, number, number]; s: number; h: number; c: [number, number, number]; con: boolean; far: boolean };
 
@@ -37,102 +38,12 @@ const inPolygon = (x: number, y: number, rings: number[][][]) => inRing(x, y, ri
 const GREENS: [number, number, number][] = [[92, 112, 66], [82, 104, 62], [102, 120, 72], [76, 96, 58], [112, 124, 76], [88, 108, 70]];
 const CONIFER: [number, number, number][] = [[66, 86, 62], [58, 78, 56], [74, 92, 64]];
 
-// ------------------------------------------------------------------ сітки дерев
-const ICO: { v: number[][]; f: number[][] } = (() => {
-  const t = (1 + Math.sqrt(5)) / 2, l = Math.hypot(1, t);
-  return {
-    v: [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map((p) => p.map((x) => x / l)),
-    f: [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]],
-  };
-})();
-
-/** Кулясті «жмути» листя: [x, y, z, радіус, стиснення по висоті] у частках висоти дерева. */
-type Blob = [number, number, number, number, number];
-const CROWN: Blob[] = [[0, 0, 0.66, 0.36, 0.9], [0.2, 0.08, 0.52, 0.26, 0.85], [-0.17, 0.15, 0.5, 0.27, 0.85], [-0.02, -0.21, 0.55, 0.26, 0.9]];
-const CROWN_FAR: Blob[] = [[0, 0, 0.6, 0.42, 0.95]];
-
-/**
- * Крона з кількох неоднакових жмутів листя (одна куля виглядала «льодяником»), знизу темніша — як у власній тіні;
- * нормалі — від центру крони, тож жмути освітлюються як одне дерево. Стовбур — лише в ближніх.
- */
-function broadleafMesh(blobs: Blob[], trunk: boolean) {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
-  blobs.forEach(([bx, by, bz, r, sq], b) => {
-    const base = pos.length / 3;
-    ICO.v.forEach((p, i) => {
-      const k = r * (0.86 + 0.28 * hash2(i, b, 3));
-      const x = bx + p[0] * k, y = by + p[1] * k, z = bz + p[2] * k * sq;
-      pos.push(x, y, z);
-      const n = [x * 0.6 + p[0] * 0.4, y * 0.6 + p[1] * 0.4, (z - 0.42) * 0.8 + p[2] * 0.4], l = Math.hypot(...n) || 1;
-      nor.push(n[0] / l, n[1] / l, n[2] / l);
-      const v = 0.56 + 0.5 * Math.min(1, Math.max(0, (z - 0.25) / 0.7)) + 0.08 * (hash2(i, b, 9) - 0.5);
-      col.push(v, v, v * 0.94);
-    });
-    for (const [a, c, d] of ICO.f) idx.push(base + a, base + c, base + d);
-  });
-  if (trunk) addTrunk(pos, nor, col, idx, 0.028, 0.32);
-  return mesh(pos, nor, col, idx);
-}
-
-/** Ялина/сосна: два конуси й стовбур. */
-function coniferMesh() {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
-  const cone = (z0: number, z1: number, r: number) => {
-    const base = pos.length / 3;
-    const seg = 8;
-    pos.push(0, 0, z1); nor.push(0, 0, 1); col.push(1, 1, 1);
-    for (let i = 0; i < seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      pos.push(Math.cos(a) * r, Math.sin(a) * r, z0);
-      const nz = r / (z1 - z0);
-      const l = Math.hypot(1, nz);
-      nor.push(Math.cos(a) / l, Math.sin(a) / l, nz / l);
-      col.push(1, 1, 1);
-    }
-    for (let i = 0; i < seg; i++) idx.push(base, base + 1 + i, base + 1 + ((i + 1) % seg));
-  };
-  cone(0.18, 0.72, 0.26);
-  cone(0.45, 1.0, 0.19);
-  addTrunk(pos, nor, col, idx, 0.04, 0.22);
-  return mesh(pos, nor, col, idx);
-}
-
-function addTrunk(pos: number[], nor: number[], col: number[], idx: number[], r: number, h: number) {
-  const base = pos.length / 3;
-  const seg = 6;
-  for (let i = 0; i < seg; i++) {
-    const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-    pos.push(c * r, s * r, 0, c * r, s * r, h);
-    nor.push(c, s, 0, c, s, 0);
-    // колір вершин множиться на колір екземпляра (зелений) — стовбур виходить темно-коричневим
-    col.push(0.75, 0.55, 0.45, 0.75, 0.55, 0.45);
-  }
-  for (let i = 0; i < seg; i++) {
-    const a = base + i * 2, b = base + ((i + 1) % seg) * 2;
-    idx.push(a, b, a + 1, b, b + 1, a + 1);
-  }
-}
-
-const mesh = (pos: number[], nor: number[], col: number[], idx: number[]) => ({
-  attributes: {
-    POSITION: { value: new Float32Array(pos), size: 3 },
-    NORMAL: { value: new Float32Array(nor), size: 3 },
-    COLOR_0: { value: new Float32Array(col), size: 3 },
-  },
-  indices: { value: new Uint16Array(idx), size: 1 },
-});
-
-const BROADLEAF = broadleafMesh(CROWN, true);
-const BROADLEAF_FAR = broadleafMesh(CROWN_FAR, false);
-const CONIFER_MESH = coniferMesh();
-
 // ------------------------------------------------------------------ де не можна садити
 /** Маска забудови й доріг довкола центру: крок 3–4 м, 1 — зайнято. Малюється на полотні з контурів тайлів будівель. */
 export interface Footprints { pos: Float64Array; rings: ArrayLike<number>; count: number }
 const ROAD_W: Record<string, number> = { motorway: 28, trunk: 25, primary: 20, secondary: 15, tertiary: 12, minor: 8, service: 5, rail: 6, transit: 5 };
 
-function buildMask(map: maplibregl.Map, cx: number, cy: number, radius: number, footprints: Footprints[]) {
+function buildMask(map: maplibregl.Map, streets: any[], cx: number, cy: number, radius: number, footprints: Footprints[]) {
   const MASK_M = radius > 1300 ? 4 : 3;
   const n = Math.ceil((2 * radius) / MASK_M);
   const c = document.createElement('canvas');
@@ -155,7 +66,7 @@ function buildMask(map: maplibregl.Map, cx: number, cy: number, radius: number, 
   }
   g.fill(); g.stroke();                          // контури дір у тайлах ідуть у зворотному напрямку — двори лишаються вільними
   const roads = new Map<number, number[][][]>();
-  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' })) {
+  for (const f of streets) {
     const w = ROAD_W[f.properties.class as string];
     if (!w || f.properties.brunnel === 'tunnel') continue;
     const t = f.geometry;
@@ -195,12 +106,12 @@ const viewRadius = (zoom: number) => Math.min(quality().treeRadius, 1700 * 2 ** 
  * Дерева за виміряною зеленню: світова сітка з кроком 9 м; у клітинці з густими кронами дерево є майже завжди,
  * з окремими деревами — трохи частіше ніж у кожній другій. Клітинка завжди дає те саме дерево.
  */
-function scatter(map: maplibregl.Map, footprints: Footprints[]): Tree[] {
+function scatter(map: maplibregl.Map, streets: any[], footprints: Footprints[]): Tree[] {
   if (map.getZoom() < MIN_ZOOM || !map.getSource('openmaptiles')) return [];
   const c = map.getCenter();
   const radius = viewRadius(map.getZoom());
   const cx = (c.lng - ORIGIN[0]) * KX, cy = (c.lat - ORIGIN[1]) * KY;
-  const blocked = buildMask(map, cx, cy, radius, footprints);
+  const blocked = buildMask(map, streets, cx, cy, radius, footprints);
   // хвойні — лише там, де OSM позначає ліс: у Києві це переважно соснові масиви на околицях
   const woods: { rings: number[][][]; box: number[] }[] = [];
   for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['==', ['get', 'class'], 'wood'] })) {
@@ -265,8 +176,10 @@ export function initTrees(map: maplibregl.Map, footprints: () => Footprints[], r
     if (map.isMoving()) return;                        // новий рух: дерева перерахує наступний moveend
     const c = map.getCenter();
     last = { source, lng: c.lng, lat: c.lat, radius: map.getZoom() < MIN_ZOOM ? 0 : viewRadius(map.getZoom()) };
-    const next = scatter(map, footprints());
-    if (!next.length && !trees.length) return;
+    const streets = last.radius && map.getSource('openmaptiles') ? map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' }) : [];
+    const next = scatter(map, streets, footprints());
+    if (!next.length && !trees.length && !streets.length) return;
+    placeDecor(streets, c.lng, c.lat, Math.min(last.radius, 1700), (lon, lat) => (map.getTerrain() ? map.queryTerrainElevation([lon, lat]) ?? 0 : 0));
     trees = next;
     version++;
     layersCache = [];
@@ -282,21 +195,16 @@ export function initTrees(map: maplibregl.Map, footprints: () => Footprints[], r
 
 export function treeCount() { return trees.length; }
 
-/** Шари дерев (листяні й хвойні); ті самі об'єкти, доки дерева не перераховано, — без повторного завантаження в GPU. */
-const TREE_PROPS = {
-  sizeScale: 1, pickable: false, getPosition: (d: Tree) => d.p, getColor: (d: Tree) => d.c,
-  getScale: (d: Tree) => [d.s, d.s, d.h], material: { ambient: 0.55, diffuse: 0.62, shininess: 2, specularColor: [8, 10, 8] },
-};
+/** Дерева, посаджені у грі: ті самі крони, що й у міста. */
+export const plantedTrees = (data: Tree[]): any => new TreeLayer({ id: 'trees-game', data, shape: 'near' });
 
-/** Дерева, посаджені у грі: ті самі сітки крон, що й у міста. */
-export const plantedTrees = (data: Tree[]): any => new SimpleMeshLayer({ ...TREE_PROPS, id: 'trees-game', data, mesh: BROADLEAF as any } as any);
-
+/** Шари дерев (листяні й хвойні), авто й ліхтарів; ті самі об'єкти, доки дерева не перераховано, — без повторного завантаження в GPU. */
 export function treeLayers(): any[] {
-  if (!trees.length) return [];
+  if (!trees.length) return decorLayers();
   // Дані кешуються, а шари створюються щоразу: deck.gl не дозволяє повторно додати вже знятий екземпляр
   // шару (після вимкнення реалістичного режиму чи аналізу), тоді як новий опис з тими самими
   // даними нічого не перераховує.
   if (!layersCache.length) layersCache = [trees.filter((t) => !t.con && !t.far), trees.filter((t) => !t.con && t.far), trees.filter((t) => t.con)];
-  return ([['near', BROADLEAF], ['far', BROADLEAF_FAR], ['conifer', CONIFER_MESH]] as const).map(([id, m], i) =>
-    new SimpleMeshLayer({ ...TREE_PROPS, id: `trees-${id}-${version}`, data: layersCache[i], mesh: m as any } as any));
+  return [...(['near', 'far', 'conifer'] as TreeShape[]).map((shape, i) =>
+    new TreeLayer({ id: `trees-${shape}-${version}`, data: layersCache[i], shape, castShadow: shape !== 'far' || quality().farTreeShadows })), ...decorLayers()];
 }

@@ -1,9 +1,10 @@
 // Наскрізна перевірка головного шляху: адреса → паспорт будинку (транспорт поруч, сторінка для друку) → де бракує → транспортна доступність міста → таблиці міста →
 // підказані місця → готове обґрунтування → пілотний вхід і збережена пропозиція;
 // гри (новий об'єкт і знесення змінюють показники й карту, а поза грою місто лишається справжнім);
-// і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні.
+// і бюджет трафіку: скільки даних коштує перше відкриття й один паспорт на телефоні;
+// повна сцена (світло, тіні, дерева, авто): чи збираються шейдери, чи складається кадр удень і вночі, чи вона поступається аналітичному вигляду.
 //
-//   node tools/scenario_check.mjs [url] [--ci] [--shot=файл.png] [--only=main|game|phone]
+//   node tools/scenario_check.mjs [url] [--ci] [--shot=файл.png] [--only=main|game|phone|scene]
 //
 // --ci — без відеокарти (програмне малювання, найлегша графіка): так перевірка йде перед кожною публікацією.
 // CHROME=/шлях — інший браузер. Код виходу 1 — якщо якийсь крок не спрацював.
@@ -162,6 +163,39 @@ if (part('phone')) {
   await page.waitForSelector('.passport .svc-row', { timeout: STEP }).catch(() => {});
   await page.waitForTimeout(1500);
   check('паспорт на телефоні ≤ 300 КБ', await page.locator('.passport .svc-row').count() === 13 && traffic.kb - start <= 300, `${Math.round(traffic.kb - start)} КБ`);
+  await close();
+}
+
+// ------------------------------------------------------------------ повна сцена (головний шлях і гра йдуть найлегшою графікою)
+if (part('scene')) {
+  const { page, close } = await open({ viewport: { width: 560, height: 380 } }, '?q=1&aa=0#16.6/50.4488/30.5215/20/66');
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|webgl|deck|luma/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  await page.waitForFunction(() => window.__kdt.map.areTilesLoaded(), null, { timeout: STEP, polling: 300 }).catch(() => {});
+  await page.addStyleTag({ content: '#panel,#rail,#light,#weather,#air-alert,#toast{display:none!important} #map{inset:0!important}' });      // міряємо саму картину
+  /** Дочекатися складеного кадру й повернути середню яскравість і розкид (0–255) середини знімка. */
+  const frame = async (change) => {
+    await page.evaluate((c) => { const k = window.__kdt; k.deck.scene.samples = 0; Object.assign(k.state, c); k.emit(); }, change);
+    await page.waitForTimeout(700);
+    const ready = await page.waitForFunction(() => { const s = window.__kdt.deck.scene; return s.active && s.samples >= 3; }, null, { timeout: 40_000, polling: 200 }).then(() => true, () => false);
+    const png = (await page.screenshot({ clip: { x: 60, y: 120, width: 440, height: 220 } })).toString('base64');
+    return page.evaluate(async ({ png, ready }) => {
+      const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+      c.drawImage(img, 0, 0);
+      const d = c.getImageData(0, 0, img.width, img.height).data, l = [];
+      for (let i = 0; i < d.length; i += 4) l.push(d[i] * 0.21 + d[i + 1] * 0.72 + d[i + 2] * 0.07);
+      const mean = l.reduce((a, b) => a + b, 0) / l.length;
+      return { ready, mean, spread: Math.sqrt(l.reduce((a, b) => a + (b - mean) ** 2, 0) / l.length) };
+    }, { png, ready });
+  };
+  const say = (f) => `яскравість ${f.mean.toFixed(0)}, розкид ${f.spread.toFixed(0)}`;
+  const noon = await frame({ realistic: true, sunMinutes: 720 });
+  check('повна сцена вдень', noon.ready && noon.mean > 60 && noon.mean < 190 && noon.spread > 18, say(noon));
+  const night = await frame({ sunMinutes: 1400 });
+  check('повна сцена вночі темніша, але не чорна', night.ready && night.mean > 4 && night.mean < noon.mean * 0.6 && night.spread > 5, say(night));
+  await page.evaluate(() => { Object.assign(window.__kdt.state, { realistic: false, sunMinutes: 720 }); window.__kdt.emit(); });
+  check('аналітичний вигляд малюється без повної сцени', await page.waitForFunction(() => !window.__kdt.deck.scene.active, null, { timeout: STEP, polling: 200 }).then(() => true, () => false));
+  check('шейдери без помилок', !errors.length, errors[0] ?? '');
   await close();
 }
 await b.close();

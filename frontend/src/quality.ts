@@ -9,18 +9,21 @@ export interface Quality {
   dpr: number;          // щільність пікселів 3D-моделі, не більше
   moveDpr: number;      // те саме, поки карта рухається
   mapDpr: number;       // щільність підкладки з підписами
-  shadowMap: number;    // розмір карти тіней по довшій стороні, пікселів
+  samples: number;      // скільки кадрів складається, поки камера стоїть; 0 — без буфера сцени, одразу на екран
+  sunMaps: [number, number]; // розмір карт тіней: ближньої й дальньої, пікселів
+  openMap: number;      // розмір карти «скільки неба видно»; 0 — без неї
   shadows: boolean;     // тіні ввімкнено одразу
   farTreeShadows: boolean;
   roofShadows: boolean; // тіні від схилів, парапетів і надбудов дахів
   trees: number;        // дерев одночасно
+  cars: number;         // авто на вулицях одночасно (для вигляду)
   treeRadius: number;   // найдалі від центру виду, м
   cacheMB: number;      // будинки, які лишаються в пам'яті поза видом
 }
 const LEVELS: Quality[] = [
-  { dpr: 1.25, moveDpr: 1, mapDpr: 1.5, shadowMap: 1024, shadows: false, farTreeShadows: false, roofShadows: false, trees: 5000, treeRadius: 1000, cacheMB: 24 },
-  { dpr: 1.75, moveDpr: 1, mapDpr: 2, shadowMap: 1280, shadows: true, farTreeShadows: false, roofShadows: false, trees: 11000, treeRadius: 1500, cacheMB: 40 },
-  { dpr: 2, moveDpr: 1.25, mapDpr: 2, shadowMap: 2048, shadows: true, farTreeShadows: true, roofShadows: true, trees: 32000, treeRadius: 2400, cacheMB: 96 },
+  { dpr: 1.25, moveDpr: 1, mapDpr: 1.5, samples: 0, sunMaps: [1024, 1024], openMap: 0, shadows: false, farTreeShadows: false, roofShadows: false, trees: 5000, cars: 0, treeRadius: 1000, cacheMB: 24 },
+  { dpr: 1.75, moveDpr: 1, mapDpr: 2, samples: 10, sunMaps: [1536, 1024], openMap: 512, shadows: true, farTreeShadows: false, roofShadows: false, trees: 11000, cars: 1500, treeRadius: 1500, cacheMB: 40 },
+  { dpr: 2, moveDpr: 1.25, mapDpr: 2, samples: 28, sunMaps: [3072, 2048], openMap: 1024, shadows: true, farTreeShadows: true, roofShadows: true, trees: 32000, cars: 7000, treeRadius: 2400, cacheMB: 96 },
 ];
 const KEY = 'kdt.quality';
 const KEEP_MS = 14 * 24 * 3600 * 1000;

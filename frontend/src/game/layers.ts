@@ -73,12 +73,12 @@ export const yardOf = (ring: XY[], m: number) => inset(ring, -m);
 const YARD: Record<string, number> = { kindergarten: 14, school: 22, clinic: 6 };
 
 export interface View { game: Game; now: number; paint: ((home: number) => RGB | null) | null; ground: (lon: number, lat: number) => number; selected: number }
-export function gameLayers(v: View, look: { night: number; haze: number[]; material: unknown; realistic: boolean }): Layer[] {
+export function gameLayers(v: View, look: { haze: number[]; realistic: boolean }): Layer[] {
   const { game, now, ground } = v, items = itemsOf(game, now, v.paint), out: any[] = [];
   const z = (p: XY) => { const l = toLL(p); return ground(l[0], l[1]); };
   const base = (r: XY[]) => Math.min(...r.map(z));
   const poly = (r: XY[], h: number) => [...r, r[0]].map((p) => [...toLL(p), h]);
-  const shared = { extruded: true, filled: true, material: look.material, realism: 1, night: look.night, haze: look.haze, roofShadows: true, outline: null };
+  const shared = { extruded: true, filled: true, haze: look.haze, roofShadows: true, outline: null };
   if (items.length) {
     out.push(new BuildingLayer({ ...shared, id: 'buildings-game', data: items, pickable: true, autoHighlight: true, highlightColor: [255, 205, 84, 150],
       getPolygon: (d: Item) => poly(d.ring, base(d.ring)), getElevation: (d: Item) => d.h, getFillColor: (d: Item) => d.wall, getRoofColor: (d: Item) => [...d.roof, 255], getBuildingStyle: (d: Item) => d.style }));

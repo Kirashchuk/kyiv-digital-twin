@@ -1,7 +1,7 @@
 // Аналітичні шари deck.gl поверх MapLibre: семантичні 3D-будівлі, тіні від сонця, точки, лінії, сітки.
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { AmbientLight, DirectionalLight, _SunLight as SunLight, type Layer, type PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
+import type { Layer, PickingInfo } from '@deck.gl/core';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer, _Tileset2D as Tileset2D } from '@deck.gl/geo-layers';
 import { load, parse } from '@loaders.gl/core';
 import { PMTiles } from 'pmtiles';
@@ -16,12 +16,14 @@ import { vehicleLayer, vehicleTooltip } from './vehicles';
 import { lowerQuality, pixelRatio, quality, qualityLevel } from './quality';
 import { emit, state, terrainExaggeration } from './state';
 import { BuildingLayer } from './building-layer';
-import { motion, ShadowLightingEffect } from './shadows';
+import { sceneOn } from './render/mode';
+import { motion, Scene } from './render/scene';
+import { BackdropLayer, CompositeLayer } from './render/screen-layers';
 import { appearance, groundFor, heightFor, loadAppearance, loadGround, lookFor, ochre, pigment, WIN } from './appearance';
 import { roofsFor, type TileRoofs } from './roofs';
 import { DOTS_BELOW, dotLayer, dotsReady, dotTooltip, prepareDots } from './dots';
-import { declutter, labelLayer, refreshLabels } from './labels';
-import { currentLook, KYIV_CENTER } from './map';
+import { declutter, labelLayer, refreshLabels, streetLayer } from './labels';
+import { currentLook } from './map';
 import { hazeFor } from './basemap';
 import { daylight, sunTimestamp } from './sun';
 
@@ -34,7 +36,6 @@ export { initTrees } from './trees';
 type RGBA = [number, number, number, number];
 
 type RGB3 = [number, number, number];
-const mix3 = (a: RGB3, b: RGB3, t: number): RGB3 => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as RGB3;
 
 const hex = (h: string, a = 255): RGBA => {
   const n = parseInt(h.replace('#', ''), 16);
@@ -302,10 +303,12 @@ export class DeckController {
   overlay: MapboxOverlay;
   antialias = initialAntialias();
   private tick = 0;
-  private effects: ShadowLightingEffect[] = [];
+  private scene: Scene;
 
   constructor(private map: maplibregl.Map, onPick: (layerId: string, info: PickingInfo) => void) {
+    this.scene = new Scene(map);
     this.overlay = this.createOverlay();
+    map.on('render', () => this.scene.afterMap());
     if (aaForced == null) this.watchFrameRate();
     // Поки карта рухається, 3D малюється з меншою щільністю пікселів: око цього не помічає, а кадр дешевший у рази.
     // Різкість повертається, щойно рух скінчився.
@@ -321,7 +324,7 @@ export class DeckController {
       const moved = state.terrain || !!state.overlay && declutter(map, state.overlay.points).map((l) => l.label).join() !== this.labelKey;
       if (refreshLabels(map) || moved) this.render();
     });
-    // Власна обробка кліку; з тінями вибір теж працює (див. ShadowLightingEffect).
+    // Власна обробка кліку; з тінями вибір теж працює (scene.ts: useInPicking).
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       if (state.pickMode) { const fn = state.pickMode; state.pickMode = null; fn(e.lngLat.lng, e.lngLat.lat); return; }
       if (hook.view?.place(e.lngLat.lng, e.lngLat.lat)) return;
@@ -340,8 +343,8 @@ export class DeckController {
 
   private createOverlay() {
     const overlay = new MapboxOverlay({
-      // Тінь відкидають лише будівлі й дерева: пласкі шари в карті тіней зайві, а площина «землі» її затирала
-      layerFilter: ({ layer, renderPass }: any) => renderPass !== 'shadow' || /^(buildings|trees)/.test(layer.id) && (quality().farTreeShadows || !layer.id.startsWith('trees-far')),
+      // Місто малює сцена (render/scene.ts) у свій буфер; основний прохід — готовий кадр і дані поверх нього
+      layerFilter: ({ layer, renderPass }: any) => this.scene.filter(layer.id, renderPass, layer),
       useDevicePixels: this.pixels,
       interleaved: false, layers: [], getTooltip: (info: PickingInfo) => this.tooltip(info),
       // Без preserveDrawingBuffer браузер не копіює буфер кадру після кожного кадру (deck.gl вмикає його за
@@ -445,48 +448,12 @@ export class DeckController {
     return { text: `${title}${extra ? `\n${extra}` : ''}${p._synthetic ? '\n(синтетичні дані)' : ''}` };
   }
 
-  private lighting() {
-    // Сила сонця — за справжньою висотою сонця над Києвом у вибраний час і день (sun.ts); у сутінках і вночі
-    // лишається розсіяне світло міста. Аналітичний вигляд освітлено однаково завжди: колір будинку означає дані.
-    if (currentLook() === 'analytic') {
-      const lights: Record<string, any> = {
-        ambient: new AmbientLight({ color: [255, 255, 255], intensity: 0.86 }),
-        key: new DirectionalLight({ color: [255, 252, 244], intensity: 0.5, direction: [-1.2, 1.6, -2.6] }),
-      };
-      return new ShadowLightingEffect(lights);
-    }
-    const dl = daylight(sunTimestamp(state.sunMinutes));
-    const day = dl.sun;
-    // Низьке сонце (зимовий день, ранок, вечір) — тепле; удень — майже біле. Небо підсвічує тіні холоднішим світлом.
-    const warm = Math.min(1, Math.max(0, (dl.elevation - 2) / 26));
-    const sun = new SunLight({ timestamp: sunTimestamp(state.sunMinutes), color: mix3([255, 170, 108], [255, 244, 226], warm),
-      intensity: (1.12 + 0.2 * (1 - warm)) * day, _shadow: state.shadows && day > 0.1 });
-    // SunLight рахує напрямок лише під час малювання шарів, тобто вже після карти тіней: перший кадр після кожної зміни
-    // мав тіні від сонця «в зеніті». Рахуємо одразу.
-    (sun as any).getProjectedLight({ layer: { context: { viewport: { latitude: KYIV_CENTER[1], longitude: KYIV_CENTER[0] } } } });
-    const ambient = new AmbientLight({ color: mix3([150, 160, 190], mix3([214, 214, 224], [224, 230, 238], warm), dl.sky), intensity: 0.2 + 0.72 * dl.sky });
-    // Вночі — розсіяне «міське» світло згори-збоку, щоб стіни лишалися розрізненими (тіней не дає).
-    // У шейдер передаються лише ті джерела, що світять: кожне зайве — це обчислення на кожен піксель стін.
-    const dark = 1 - dl.sky;
-    const night = new DirectionalLight({ color: [186, 178, 170], intensity: 0.5 * dark, direction: [-1, -2, -3] });
-    const lights: Record<string, any> = { ambient };
-    if (day > 0.1 || state.shadows) lights.sun = sun;
-    if (dark > 0.01) lights.night = night;
-    return new ShadowLightingEffect(lights);
-  }
-
   render() {
     const cat = state.catalog;
     if (!cat) return;
     const layers: Layer[] = [];
-    // «земля» для відкидання тіней — лише коли тіні ввімкнено: інакше це зайвий прохід на весь екран у кожному кадрі
     const realistic = currentLook() === 'realistic';
-    if (state.shadows && realistic) {
-      layers.push(new SolidPolygonLayer({
-        id: 'ground', data: [[[30.15, 50.15], [30.95, 50.15], [30.95, 50.65], [30.15, 50.65]]],
-        getPolygon: (d: any) => d, getFillColor: [0, 0, 0, 0], shadowEnabled: true, pickable: false,
-      } as any));
-    }
+    layers.push(new CompositeLayer({ id: 'composite', scene: this.scene }) as any);
 
     // Площинні й лінійні шари — під точковими: інакше лінії маршрутів на тій самій висоті перекривають
     // зупинки, укриття тощо і при наведенні, і при кліку.
@@ -500,6 +467,8 @@ export class DeckController {
     }
     if (realistic && state.enabled.has('buildings')) layers.push(...treeLayers());
     if (hook.view) layers.push(...hook.view.layers({ ...this.facade(), realistic }));
+    // земля й небо — після будинків: рахуються лише пікселі, яких вони не закрили
+    layers.push(new BackdropLayer({ id: 'backdrop', scene: this.scene, realistic }) as any);
     if (state.paint?.points && !dots) {
       const pt = state.paint.points;
       layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: 4.5,
@@ -512,8 +481,8 @@ export class DeckController {
     if (state.enabled.has('buildings') && this.map.getZoom() < 16.2) {
       layers.push(labelLayer(realistic && daylight(sunTimestamp(state.sunMinutes)).sky < 0.45, this.ground, state.terrain ? this.groundRev : -1));
     }
-    this.effects = [this.lighting()];
-    this.overlay.setProps({ layers, effects: this.effects as any[] });
+    if (sceneOn()) layers.push(streetLayer());
+    this.overlay.setProps({ layers, effects: [this.scene as any] });
   }
 
   /** Висота землі в точці, м (0 без рельєфу): інакше точки й лінії аналізу лишалися б на рівні моря, під містом. */
@@ -618,18 +587,16 @@ export class DeckController {
    */
   private pmtiles: PMTiles | null = null;
 
-  /** Світло й матеріал фасадів: спільні для міста й нових будівель гри. */
+  /** Серпанок фасадів для аналітики й малювання без буфера сцени: спільний для міста й нових будівель гри. */
   private facade() {
-    // Матові поверхні: стіна в тіні ≈ 0,65 власного кольору (світло неба), на сонці ≈ 1,0–1,1, без відблисків пластику
-    const material = { ambient: 0.75, diffuse: 0.62, shininess: 4, specularColor: [10, 10, 10] };
     const look = currentLook(), sky = daylight(sunTimestamp(state.sunMinutes));
-    return { material, night: look === 'realistic' ? Math.round(sky.night * 20) / 20 : 0, haze: hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1) };
+    return { haze: hazeFor(look, look === 'realistic' ? Math.round(sky.sky * 20) / 20 : 1) };
   }
 
   private buildingsLayer(meta: LayerMeta) {
     const vt = meta.vector_tiles ?? { url: 'tiles/buildings.pmtiles', format: 'pmtiles', tile_size: 1024, minzoom: 11, maxzoom: 14 };
     const look = currentLook();
-    const { night, haze, material } = this.facade();
+    const { haze } = this.facade();
     if (state.terrain && !appearance?.ground) void loadGround().then((ok) => { if (ok) this.render(); });
     const terrainX = state.terrain && appearance?.ground ? terrainExaggeration() : 0;
     const url = `${import.meta.env.BASE_URL}${vt.url}`;
@@ -677,7 +644,7 @@ export class DeckController {
       onTileError: () => { /* тайл поза знімком — пропускаємо */ },
       // Одразу SolidPolygonLayer з готовими масивами (висота, колір, трикутники з воркера) замість GeoJsonLayer:
       // без виклику JS-функцій на кожну будівлю і без зайвого проміжного шару на кожен тайл.
-      updateTriggers: { renderSubLayers: [state.paint?.key, look, night, haze[0], terrainX, hook.view?.key] },
+      updateTriggers: { renderSubLayers: [state.paint?.key, look, haze[0], terrainX, hook.view?.key] },
       onViewportLoad: refreshTrees,
       renderSubLayers: (props: any) => (props.data?.solid ? new BuildingLayer({
         ...props,
@@ -690,11 +657,8 @@ export class DeckController {
         // стіни вдень (з 'CCW' світилися північні, а звернені до сонця були темні)
         _windingOrder: 'CW',
         extruded: true, filled: true, wireframe: false,
-        material,
-        realism: 1,
         outline: props.data.solid.outline,
         roofShadows: quality().roofShadows,
-        night,
         haze,
       } as any) : null),
     } as any);

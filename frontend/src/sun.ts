@@ -3,8 +3,8 @@
 const RAD = Math.PI / 180;
 const KYIV = { lat: 50.45, lon: 30.52 };
 
-/** Висота сонця, градуси (від’ємна — сонце під горизонтом). */
-export function sunElevation(ts: number, lat = KYIV.lat, lon = KYIV.lon): number {
+/** Напрямок на сонце: одиничний вектор (схід, північ, угору). */
+export function sunVector(ts: number, lat = KYIV.lat, lon = KYIV.lon): [number, number, number] {
   const d = (ts - 946728000000) / 86400000; // доби від J2000.0 (01.01.2000 12:00 UTC)
   const g = (357.529 + 0.98560028 * d) * RAD;
   const q = 280.459 + 0.98564736 * d;
@@ -15,8 +15,11 @@ export function sunElevation(ts: number, lat = KYIV.lat, lon = KYIV.lon): number
   const gmst = ((18.697374558 + 24.06570982441908 * d) % 24 + 24) % 24;
   const ha = (gmst * 15 + lon) * RAD - ra;
   const la = lat * RAD;
-  return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / RAD;
+  return [-Math.cos(dec) * Math.sin(ha), Math.sin(dec) * Math.cos(la) - Math.cos(dec) * Math.sin(la) * Math.cos(ha),
+    Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)];
 }
+/** Висота сонця, градуси (від’ємна — сонце під горизонтом). */
+export const sunElevation = (ts: number, lat = KYIV.lat, lon = KYIV.lon): number => Math.asin(sunVector(ts, lat, lon)[2]) / RAD;
 
 /** Зсув київського часу від UTC, хв (з урахуванням літнього часу). */
 function kyivOffsetMinutes(d: Date): number {

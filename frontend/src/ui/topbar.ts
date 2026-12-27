@@ -47,6 +47,9 @@ function initLight() {
   const toggle = (open: boolean) => { pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
   btn.addEventListener('click', () => toggle(!!pop.hidden));
   document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !(e.target as HTMLElement).closest('#light')) toggle(false); });
+  const de = document.getElementById('btn-decor') as HTMLInputElement;
+  de.checked = state.decor;
+  de.addEventListener('change', () => { state.decor = de.checked; localStorage.setItem('kdt.decor', de.checked ? 'on' : 'off'); emit(); });
   const sh = document.getElementById('btn-shadows') as HTMLInputElement;
   sh.checked = state.shadows;
   sh.addEventListener('change', () => { state.shadows = sh.checked; localStorage.setItem('kdt.shadows', sh.checked ? 'on' : 'off'); emit(); });

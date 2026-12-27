@@ -8,7 +8,7 @@ export interface GameView {
   /** Дані тайла з правками гри: знесені будівлі зникають, надбудовані вищають. */
   edit(tile: any, data: any): any;
   /** Нові будівлі, крани, знаки, дерева. look — світло й матеріал, як у будівель міста. */
-  layers(look: { night: number; haze: number[]; material: unknown; realistic: boolean }): Layer[];
+  layers(look: { haze: number[]; realistic: boolean }): Layer[];
   /** Контури нових будівель, щоб дерева не росли крізь них, і чи знесено наявну. */
   footprints(): Footprints[];
   gone: ReadonlySet<number>;
