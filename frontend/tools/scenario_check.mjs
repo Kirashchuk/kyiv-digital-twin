@@ -178,6 +178,16 @@ if (part('scene')) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error' && /shader|webgl|deck|luma/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
   await page.waitForFunction(() => window.__kdt.map.areTilesLoaded(), null, { timeout: STEP, polling: 300 }).catch(() => {});
+  // з відкритою панеллю середина екрана — не середина погляду: тіні на землі мають лягати там, де їх малює deck.gl
+  const miss = await page.evaluate(() => {
+    const k = window.__kdt, vp = k.deck.overlay._deck.getViewports()[0], { eye, rays: [r0, rx, ry] } = k.deck.scene.frame;
+    const ground = (px, py) => { const d = r0.map((r, i) => r + rx[i] * px + ry[i] * (1 - py)), t = -eye[2] / d[2]; return [eye[0] + d[0] * t, eye[1] + d[1] * t]; };
+    const real = (px, py) => { const [x, y] = vp.projectPosition([...vp.unproject([px * vp.width, py * vp.height], { targetZ: 0 }), 0]), m = vp.distanceScales.metersPerUnit; return [x * m[0], y * m[1]]; };
+    // порівнюємо відстані між парами точок: так не важить, від якого місця сцена відлічує метри
+    const pts = [[0.1, 0.9], [0.9, 0.9], [0.5, 0.5], [0.8, 0.6]], a = pts.map((p) => ground(...p)), b = pts.map((p) => real(...p));
+    return { pad: Math.max(k.map.getPadding().left, k.map.getPadding().bottom), off: Math.max(...[1, 2, 3].map((i) => Math.hypot(a[i][0] - a[0][0] - b[i][0] + b[0][0], a[i][1] - a[0][1] - b[i][1] + b[0][1]))) };
+  });
+  check('тіні на землі не зсунуті, коли відкрито панель', miss.pad > 100 && miss.off < 0.5, `панель ${Math.round(miss.pad)} px, похибка ${miss.off.toFixed(2)} м`);
   await page.addStyleTag({ content: '#panel,#rail,#light,#weather,#air-alert,#toast{display:none!important} #map{inset:0!important}' });      // міряємо саму картину
   /** Дочекатися складеного кадру й повернути середню яскравість і розкид (0–255) середини знімка. */
   const frame = async (change) => {
@@ -199,6 +209,10 @@ if (part('scene')) {
   check('повна сцена вдень', noon.ready && noon.mean > 60 && noon.mean < 190 && noon.spread > 18, say(noon));
   const night = await frame({ sunMinutes: 1400 });
   check('повна сцена вночі темніша, але не чорна', night.ready && night.mean > 4 && night.mean < noon.mean * 0.6 && night.spread > 5, say(night));
+  const cars = () => window.__kdt.deck.overlay._deck.layerManager.getLayers().some((l) => l.id.startsWith('decor-cars'));
+  const before = await page.evaluate(cars);
+  await page.evaluate(() => document.getElementById('btn-cars').click());
+  check('авто на вулицях — лише коли їх увімкнули', !before && await page.waitForFunction(cars, null, { timeout: STEP, polling: 200 }).then(() => true, () => false));
   await page.evaluate(() => { Object.assign(window.__kdt.state, { realistic: false, sunMinutes: 720 }); window.__kdt.emit(); });
   check('аналітичний вигляд малюється без повної сцени', await page.waitForFunction(() => !window.__kdt.deck.scene.active, null, { timeout: STEP, polling: 200 }).then(() => true, () => false));
   check('шейдери без помилок', !errors.length, errors[0] ?? '');

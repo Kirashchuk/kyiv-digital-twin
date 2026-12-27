@@ -46,6 +46,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Те, що працює всередині сторінки: проміжки між кадрами й час відеокарти за частинами сцени. */
 function inPage() {
+  // у браузері без вікна сайт вимикає підбір графіки під швидкість — а міряти треба те, що бачить людина
+  Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
   const T = (window.__gpu = { gaps: [], tasks: [], marks: {}, gpu: new Map(), on: false });
   let last = performance.now();
   const tick = (t) => { T.gaps.push([Math.round(t), Math.round((t - last) * 10) / 10]); last = t; requestAnimationFrame(tick); };
@@ -136,10 +138,11 @@ try {
     for (const [k, ms, n] of r.gpu.sort((a, b) => b[1] - a[1]).slice(0, 24)) console.log(`  ${(ms / n).toFixed(2).padStart(7)} × ${String(n).padStart(4)}  ${k}`);
   }
   // 4) що дає вимкнення частин: частота кадрів під час обертання
-  for (const [name, change] of [['без авто й ліхтарів', { decor: false }], ['ще й без тіней', { decor: false, shadows: false }], ['простий вигляд за поверховістю', { decor: false, realistic: false }]]) {
+  for (const [name, change] of [['без авто й ліхтарів', { decor: false, cars: false, lamps: false }], ['ще й без тіней', { shadows: false }], ['простий вигляд за поверховістю', { realistic: false }]]) {
     await run((c) => { const k = window.__kdt; Object.assign(k.state, c); k.emit(); }, change);
     await measure(`Обертання ${name}`, turn);
   }
+  console.log('\nПісля вимірів:', JSON.stringify(await run(() => ({ scale: window.__kdt.deck.scene.scale, aa: window.__kdt.deck.antialias, storage: { ...localStorage } }))));
 } finally {
   ws.close(); proc.kill(); await sleep(1200);
   try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 }); } catch { console.log(`Тимчасовий профіль лишився: ${profile}`); }
