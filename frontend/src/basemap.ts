@@ -47,14 +47,27 @@ const ANALYTIC: Palette = {
   sky: '#dfe6e8', horizon: '#eef0ee', fog: '#eceae4',
 };
 
+// Фарба землі для повної сцени (render/): власні кольори матеріалів без світла — сонце, тіні, вода й ніч рахуються
+// шейдером, який упізнає матеріал за цими кольорами (screen-layers.ts): вода — синя, асфальт — темний і без кольору.
+const NATURAL: Palette = {
+  ground: '#88857a', residential: '#88857a', industrial: '#827f77', park: '#5f7040', grass: '#687846', wood: '#47572f',
+  cemetery: '#5d6c42', pitch: '#4f7a3c', sand: '#c2ad80', wetland: '#5c6b42', water: '#1f3d4a', waterLine: '#1f3d4a',
+  paving: '#8e8a83', sidewalk: '#87847f', asphalt: '#4b4a48', asphaltMinor: '#52504e', service: '#5b5956', path: '#8f8778',
+  bridge: '#6c6b69', marking: '#d4d2cc', rail: '#69645e', railTie: '#4a443e', tram: '#77746f',
+  kerb: '#a09d98', cycle: '#6a5048', steps: '#8b8781', parapet: '#9a9894',
+  runway: '#666664', building: '#77746e', label: '#2b2f31', labelHalo: '#f7f4ec', labelWater: '#24485a', boundary: '#7d7f86',
+  sky: '#8fb4d3', horizon: '#dfe6e8', fog: '#dde1dd',
+};
+
 const mixHex = (a: string, b: string, t: number) => {
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
   const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - t) + ((pb >> s) & 255) * t);
   return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`;
 };
 
-export function palette(look: Look, sky: number): Palette {
+export function palette(look: Look, sky: number, natural = false): Palette {
   if (look === 'analytic') return ANALYTIC;
+  if (natural) return NATURAL;
   const out = {} as Palette;
   for (const k of KEYS) out[k] = mixHex(NIGHT[k], DAY[k], sky);
   return out;
@@ -114,8 +127,15 @@ const OVER_PHOTO: Record<string, any> = {
   'landcover-wood': ['interpolate', ['linear'], ['zoom'], 12, 0.1, 16, 0.35], 'landcover-wetland': 0.1, 'landcover-sand': 0.25,
   'landuse-cemetery': 0.12, 'landuse-pitch': 0.6, water: ['interpolate', ['linear'], ['zoom'], 11, 0.45, 15, 0.8],
 };
+/** Те саме для повної сцени: межі газонів, гаїв і води мають бути чіткими. */
+const NATURAL_OVER: Record<string, any> = {
+  'landuse-residential': 0, 'landuse-industrial': 0, 'landcover-grass': 0.55, park: 0.4, 'landcover-wood': 0.6, 'landcover-wetland': 0.4,
+  'landcover-sand': 0.6, 'landuse-cemetery': 0.4, 'landuse-pitch': 0.9, water: 1,
+};
+const over = (look: Look, natural: boolean, id: string) => (look !== 'realistic' ? 1 : (natural ? NATURAL_OVER : OVER_PHOTO)[id]);
 /** Знімок уночі: темний і майже без кольору. */
-const groundPaint = (sky: number) => ({
+const groundPaint = (sky: number, natural = false) => (natural ? { 'raster-brightness-max': 0.92, 'raster-brightness-min': 0, 'raster-saturation': 0.12,
+  'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 1, 16.5, 0.85] as any, 'raster-contrast': 0 } : {
   'raster-brightness-max': Math.round((0.17 + 0.83 * sky) * 100) / 100,
   'raster-brightness-min': Math.round(0.1 * sky * 100) / 100,
   'raster-saturation': Math.round((0.28 * sky - 0.45 * (1 - sky)) * 100) / 100,
@@ -133,8 +153,8 @@ const BOUNDS: [number, number, number, number] = [30.2394, 50.213, 30.8257, 50.5
 const pmtilesUrl = (name: string) => `pmtiles://${new URL(`${import.meta.env.BASE_URL}tiles/${name}.pmtiles`, location.href).href}/{z}/{x}/{y}`;
 
 /** Стиль і перелік «шар → властивість → ключ палітри» для перемикання дня, ночі й аналітичного вигляду. */
-export function buildStyle(look: Look, sky: number): { style: StyleSpecification; bindings: Binding[] } {
-  const P = palette(look, sky);
+export function buildStyle(look: Look, sky: number, natural = false): { style: StyleSpecification; bindings: Binding[] } {
+  const P = palette(look, sky, natural);
   const bindings: Binding[] = [];
   const layers: any[] = [];
   const add = (l: any, colors: Record<string, Tint>) => {
@@ -145,12 +165,12 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   const S = { source: 'openmaptiles' };
   const fill = (id: string, sourceLayer: string, filter: any, key: Key, extra: any = {}) => {
     add({ id, type: 'fill', ...S, 'source-layer': sourceLayer, filter, ...extra }, { 'fill-color': key });
-    if (id in OVER_PHOTO) layers[layers.length - 1].paint['fill-opacity'] = look === 'realistic' ? OVER_PHOTO[id] : 1;
+    if (id in OVER_PHOTO) layers[layers.length - 1].paint['fill-opacity'] = over(look, natural, id);
   };
 
   add({ id: 'background', type: 'background' }, { 'background-color': 'ground' });
   layers.push({ id: 'ground-photo', type: 'raster', source: 'ground', layout: { visibility: look === 'realistic' ? 'visible' : 'none' },
-    paint: { 'raster-fade-duration': 200, 'raster-resampling': 'linear', ...groundPaint(sky) } });
+    paint: { 'raster-fade-duration': 200, 'raster-resampling': 'linear', ...groundPaint(sky, natural) } });
   fill('landuse-residential', 'landuse', F.cls('residential', 'suburb', 'quarter', 'neighbourhood'), 'residential');
   fill('landuse-industrial', 'landuse', F.cls('industrial', 'commercial', 'retail', 'railway', 'garages'), 'industrial');
   fill('landcover-grass', 'landcover', F.cls('grass', 'farmland'), 'grass');
@@ -217,11 +237,11 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
   // Вуличне освітлення вночі: теплий розмитий ореол уздовж вулиць (прозорість — за темрявою, applyLook)
   // Здалеку — розмиті лінії, зблизька — рівне тепле світло на проїжджій частині: лінії на перехрестях накладалися плямами
   layers.push({ id: 'streetlight-area', type: 'fill', source: 'streets', 'source-layer': 'street', minzoom: STREETS_Z,
-    filter: ['all', ['==', ['get', 'k'], K.street], ['==', ['get', 'b'], 0]], paint: { 'fill-color': '#ffb25e', 'fill-antialias': false, 'fill-opacity': glowOpacity(look, sky).near } });
+    filter: ['all', ['==', ['get', 'k'], K.street], ['==', ['get', 'b'], 0]], paint: { 'fill-color': '#ffb25e', 'fill-antialias': false, 'fill-opacity': glowOpacity(look, natural ? 1 : sky).near } });
   layers.push({ id: 'streetlight-glow', type: 'line', ...S, 'source-layer': 'transportation', minzoom: 12, ...far,
     filter: ['all', F.line, ['!=', ['get', 'brunnel'], 'tunnel'], F.cls('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor')],
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffb25e', 'line-width': metersByWay(14, 30, 3), 'line-blur': metersByWay(10, 22, 3), 'line-opacity': glowOpacity(look, sky).far } });
+    paint: { 'line-color': '#ffb25e', 'line-width': metersByWay(14, 30, 3), 'line-blur': metersByWay(10, 22, 3), 'line-opacity': glowOpacity(look, natural ? 1 : sky).far } });
 
   // трамвайні й залізничні колії: дві рейки (line-gap-width) і шпали (короткі штрихи)
   add({ id: 'rail-ties', type: 'line', ...S, 'source-layer': 'transportation', minzoom: 15,
@@ -264,6 +284,7 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
       'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 15, 13], 'text-max-width': 8 },
     paint: { 'text-halo-width': 1.5 } }, { 'text-color': 'label', 'text-halo-color': 'labelHalo' });
 
+  if (natural) for (const l of layers) if (l.id in SCENE_LABELS) l.layout.visibility = 'none';
   const style: StyleSpecification = {
     version: 8,
     name: 'Київ — реалістичний',
@@ -278,7 +299,7 @@ export function buildStyle(look: Look, sky: number): { style: StyleSpecification
       openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet',
         attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> Дані © <a href="https://www.openstreetmap.org/copyright" target="_blank">учасники OpenStreetMap</a>' },
     },
-    sky: skySpec(P, look),
+    sky: skySpec(P, look, natural),
     layers,
   };
   return { style, bindings };
@@ -289,7 +310,12 @@ const glowOpacity = (look: Look, sky: number): { far: any; near: any } => {
   return { far: ['interpolate', ['linear'], ['zoom'], STREETS_Z, 0.34 * dark, STREETS_Z + 0.6, 0], near: ['interpolate', ['linear'], ['zoom'], STREETS_Z, 0, STREETS_Z + 0.5, 0.17 * dark] };
 };
 
-function skySpec(P: Palette, look: Look): any {
+/** У повній сцені підписи підкладки сховано: інакше вони лягали б на землю як фарба. Назви вулиць малює labels.ts. */
+const SCENE_LABELS: Record<string, 1> = { 'label-road': 1, 'label-water': 1, 'label-water-line': 1 };
+
+function skySpec(P: Palette, look: Look, natural = false): any {
+  // у повній сцені небо й серпанок свої: туман підкладки лише змінив би колір землі
+  if (natural) return { 'sky-color': P.ground, 'horizon-color': P.ground, 'fog-color': P.ground, 'fog-ground-blend': 1, 'horizon-fog-blend': 1, 'atmosphere-blend': 0 };
   return {
     'sky-color': P.sky, 'horizon-color': P.horizon, 'fog-color': P.fog,
     'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': look === 'analytic' ? 0.9 : 0.75,
@@ -297,7 +323,7 @@ function skySpec(P: Palette, look: Look): any {
   };
 }
 
-let current: { look: Look; sky: number } | null = null;
+let current: { look: Look; sky: number; natural: boolean } | null = null;
 
 /** Колір і сила серпанку для 3D-будівель на обрії — той самий, що в туману підкладки. */
 export function hazeFor(look: Look, sky: number): [number, number, number, number] {
@@ -306,17 +332,18 @@ export function hazeFor(look: Look, sky: number): [number, number, number, numbe
 }
 
 /** Перефарбувати підкладку й небо: день ↔ ніч (за висотою сонця) або аналітичний вигляд. */
-export function applyLook(map: maplibregl.Map, bindings: Binding[], look: Look, sky: number) {
-  const s = look === 'analytic' ? 1 : Math.round(sky * 20) / 20;
-  if (current && current.look === look && current.sky === s) return;
-  current = { look, sky: s };
-  const P = palette(look, s);
+export function applyLook(map: maplibregl.Map, bindings: Binding[], look: Look, sky: number, natural = false) {
+  const s = look === 'analytic' || natural ? 1 : Math.round(sky * 20) / 20;
+  if (current && current.look === look && current.sky === s && current.natural === natural) return;
+  current = { look, sky: s, natural };
+  const P = palette(look, s, natural);
   for (const [layer, prop, key] of bindings) if (map.getLayer(layer)) map.setPaintProperty(layer, prop as any, tint(P, key));
-  map.setSky(skySpec(P, look));
+  map.setSky(skySpec(P, look, natural));
+  for (const id in SCENE_LABELS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', natural ? 'none' : 'visible');
   if (map.getLayer('ground-photo')) {
     map.setLayoutProperty('ground-photo', 'visibility', look === 'realistic' ? 'visible' : 'none');
-    for (const [prop, v] of Object.entries(groundPaint(s))) map.setPaintProperty('ground-photo', prop as any, v);
-    for (const [id, o] of Object.entries(OVER_PHOTO)) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', look === 'realistic' ? o : 1);
+    for (const [prop, v] of Object.entries(groundPaint(s, natural))) map.setPaintProperty('ground-photo', prop as any, v);
+    for (const id in OVER_PHOTO) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', over(look, natural, id));
   }
   const glow = glowOpacity(look, s);
   if (map.getLayer('streetlight-glow')) map.setPaintProperty('streetlight-glow', 'line-opacity', glow.far);

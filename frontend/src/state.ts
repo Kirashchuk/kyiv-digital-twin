@@ -24,6 +24,7 @@ export const state = {
     points: { p: number[]; color: number[]; r: number; label: string; big?: boolean }[] },
   /** Рядки відкритої таблиці міста на карті (ui/tables.ts): номер рядка — номер точки; hot — вибраний рядок. */
   rows: null as null | { key: string; at: number[]; lon: (number | null)[]; lat: (number | null)[]; name: (i: number) => string; color: (i: number) => [number, number, number]; hot: number | null },
+  decor: localStorage.getItem('kdt.decor') !== 'off', // авто й ліхтарі на вулицях: для вигляду, не дані (decor.ts)
   realistic: true,                          // реалістичний вигляд: кольори фасадів і дахів, вікна, дерева, денна підкладка
   routeMode: 'all' as string,               // шар маршрутів: усі види або один (tram, trolleybus, bus, minibus, rail)
   routeSel: null as string | null,          // виділений маршрут: «вид:номер», напр. «trolleybus:16»
