@@ -13,6 +13,7 @@ import httpx
 
 from ..cache import cache
 from ..config import settings
+from ..privacy import clean_features
 from .base import Connector, FetchContext
 
 
@@ -48,6 +49,6 @@ class PortalFileConnector(Connector):
                      if (keep is None or k in keep)}
             props["_layer"] = self.layer["id"]
             feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props})
-        data = {"type": "FeatureCollection", "features": feats}
+        data = {"type": "FeatureCollection", "features": clean_features(feats)}
         cache.set(key, data, settings.cache_ttl_s)
         return data
