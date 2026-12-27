@@ -13,6 +13,7 @@ import httpx
 
 from ..cache import cache
 from ..config import settings
+from ..privacy import clean_features
 from .base import Bbox, Connector, ConnectorError, FetchContext
 
 PAGE = 2000
@@ -65,7 +66,7 @@ class ArcGISConnector(Connector):
             if "error" in payload:
                 raise ConnectorError(f"ArcGIS error: {payload['error']}")
             batch = payload.get("features", [])
-            features.extend(batch)
+            features.extend(clean_features(batch))
             exceeded = payload.get("exceededTransferLimit") or (payload.get("properties") or {}).get("exceededTransferLimit")
             if not exceeded or not batch:
                 break
@@ -90,7 +91,7 @@ class ArcGISConnector(Connector):
         feats = payload.get("features") or []
         if not feats:
             return None
-        f = feats[0]
+        f = clean_features(feats[:1])[0]
         f.setdefault("properties", {})["_layer"] = self.layer["id"]
         cache.set(key, f, settings.cache_ttl_s)
         return f

@@ -4,6 +4,7 @@
 // * внутрішні системи КМДА — синтетичні заглушки (ЗАГЛУШКА);
 // * вхід і пропозиції мешканців — лише в localStorage цього браузера (демо).
 import type { Catalog, LayerResult, Provider, User } from '../api';
+import { cleanProps } from '../privacy';
 import { isPointSnapshot, loadPointSnapshot } from '../snapshots';
 
 const BASE = `${import.meta.env.BASE_URL}static-data/`;
@@ -127,7 +128,7 @@ async function arcgis(meta: any, bbox?: number[], signal?: AbortSignal): Promise
       if (!r.ok) throw new Error(`ArcGIS HTTP ${r.status}`);
       const j = await r.json();
       if (j.error) throw new Error(`ArcGIS: ${JSON.stringify(j.error)}`);
-      for (const f of j.features ?? []) { f.properties = { ...(f.properties ?? {}), _layer: meta.id, _sublayer: lid }; feats.push(f); }
+      for (const f of j.features ?? []) { f.properties = { ...cleanProps(f.properties), _layer: meta.id, _sublayer: lid }; feats.push(f); }
       if (!(j.exceededTransferLimit || j.properties?.exceededTransferLimit) || !j.features?.length || feats.length >= (p.max_features ?? 20000)) break;
       offset += j.features.length;
     }
@@ -377,7 +378,7 @@ export const staticApi = {
       const j = await r.json();
       if (j.error) throw new Error(`ArcGIS: ${JSON.stringify(j.error)}`);
       const f = j.features?.[0] ?? null;
-      if (f) f.properties = { ...(f.properties ?? {}), _layer: layer };
+      if (f) f.properties = { ...cleanProps(f.properties), _layer: layer };
       return { mode_used: 'live' as const, feature: f, error: null };
     } catch (e: any) {
       return { mode_used: 'fallback' as const, feature: null, error: String(e?.message ?? e) };
