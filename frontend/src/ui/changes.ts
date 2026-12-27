@@ -23,9 +23,6 @@ function pair(h: History): [Month, Month] | null {
   return [a && a.month < b.month ? a : m.filter((x) => x.month < b.month)[0] ?? m[0], b];
 }
 
-/** Перший погляд на карту, коли відкрито «Зміни». */
-export const paintFirst = (_p: Profile, _h: History) => paintGreenChange();
-
 export async function renderChanges(el: HTMLElement, p: Profile, h: History, k: number) {
   el.innerHTML = '<p class="hint">Завантажую зміни…</p>';
   let g: GreenHistory;
@@ -33,8 +30,10 @@ export async function renderChanges(el: HTMLElement, p: Profile, h: History, k: 
   if (!el.isConnected) return;
   const two = pair(h);
   el.innerHTML = two ? monthly(p, h, two, k) + green(g, k) : green(g, k) + waiting(h);
+  el.insertAdjacentHTML('beforeend', '<div class="row"><button id="c-csv" class="ghost">Таблиця CSV</button></div>');
   const on = (sel: string, fn: (b: HTMLElement) => void) => el.querySelectorAll<HTMLElement>(sel).forEach((b) => b.addEventListener('click', () => fn(b)));
   on('[data-move]', (b) => void paintMove(p.indicators.find((i) => i.id === b.dataset.move)!, h, two!).then((note) => { document.getElementById('c-note')!.textContent = note(k); }).catch((e) => toast(e.message)));
+  on('#c-csv', () => void downloadChanges(p, h));
   on('#c-green', () => void paintGreenChange());
   on('[data-place]', (b) => {
     const s = g.places[+b.dataset.place!];
@@ -47,7 +46,7 @@ export async function renderChanges(el: HTMLElement, p: Profile, h: History, k: 
   }
 }
 
-export async function downloadChanges(p: Profile, h: History) {
+async function downloadChanges(p: Profile, h: History) {
   try { saveCsv(changesCsv(p, h, await loadGreenHistory()), `kyiv-zminy-${p.month}.csv`); } catch (e: any) { toast(e.message); }
 }
 
@@ -74,7 +73,8 @@ function green(g: GreenHistory, k: number) {
 }
 
 const GREEN_ROWS: [string, string][] = [[BAND.worst, 'менше на 10 пунктів і більше'], [BAND.far, 'менше на 3–9 пунктів'], [BAND.ok, 'більше на 3–9 пунктів'], [BAND.best, 'більше на 10 пунктів і більше']];
-async function paintGreenChange() {
+/** Перший погляд на карту, коли відкрито «Зміни», і кнопка «Показати на карті». */
+export async function paintGreenChange() {
   try {
     const [b, v, g] = await Promise.all([loadBase(), loadGreenChange(), loadGreenHistory()]);
     const [worst, far, ok, best] = GREEN_ROWS.map(([c]) => hexRgb(c));

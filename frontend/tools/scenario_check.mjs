@@ -88,6 +88,12 @@ if (part('main')) {
   check('показник районів на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:density', null, { timeout: STEP }).then(() => true, () => false), await text(page, '#legend b'));
   await page.selectOption('#s-dist', { label: 'Оболонський' }, { timeout: STEP }).catch(() => {});
   check('профіль району', await page.locator('.district tbody tr:not(.dir)').count() === 18 && await page.locator('.sides li').count() > 0, await text(page, '.sides'));
+  // цілі міста: картки з картою й усі показники стратегії
+  await page.click('#tab-strategy [data-view=goals]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('.goal', { timeout: STEP }).catch(() => {});
+  check('цілі міста', await page.locator('.goal').count() === 8 && await page.locator('.goals tbody tr').count() === 164, await text(page, '#s-body p'));
+  await page.click('#tab-strategy [data-goal=recycling]', { timeout: STEP }).catch(() => {});
+  check('ціль на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'svc:recycling', null, { timeout: STEP }).then(() => true, () => false), await text(page, '#legend b'));
   await page.click('#tab-strategy [data-view=changes]', { timeout: STEP }).catch(() => {});
   await page.waitForSelector('#s-body .places li', { timeout: STEP }).catch(() => {});
   check('зміни в часі: зелень району й карта', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'change:green', null, { timeout: STEP }).then(() => true, () => false)

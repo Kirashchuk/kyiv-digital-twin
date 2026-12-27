@@ -171,7 +171,7 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?s=<район> — стратегічний профіль (&v=changes — зміни в часі), ?game=… — місто, змінене у грі
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?s=<район> — стратегічний профіль (&v=goals — цілі, &v=changes — зміни в часі), ?game=… — місто, змінене у грі
   const q = new URLSearchParams(location.search);
   if (/^[a-z_]+$/.test(q.get('t') ?? '')) { (await dataTab()).openTableLink(q.get('t')!); openTab('data'); }
   if (q.has('s')) { (await strategyTab()).openProfileLink(q.get('s')!, q.get('v')); openTab('strategy'); }
