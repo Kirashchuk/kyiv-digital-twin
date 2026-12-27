@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Двійник Києва: що є поруч і чого бракує</title>
-  <meta name="description" content="3D-модель Києва на відкритих даних: що є поруч із кожним будинком, чого бракує районам і де новий об'єкт допоможе найбільше." />
+  <title>Двійник Києва: стратегічне планування міста</title>
+  <meta name="description" content="3D-модель Києва на відкритих даних для стратегічного планування: порівняння 10 районів за шістьма напрямами, паспорт кожного будинку і місця, де новий об'єкт допоможе найбільше." />
   <meta name="theme-color" content="#fbfaf7" />
 </head>
 <body data-tab="home">
   <div id="map"></div>
 
   <nav id="rail" role="tablist" aria-label="Розділи">
-    <button role="tab" data-tab="home" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V20H4zM10 20v-5.5h4V20"/></svg>Мій будинок</button>
+    <button role="tab" data-tab="home" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V20H4zM10 20v-5.5h4V20"/></svg><span class="wide">Мій будинок</span><span class="narrow">Будинок</span></button>
+    <button role="tab" data-tab="strategy" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 5h12l-3 4 3 4H5"/></svg>Стратегія</button>
     <button role="tab" data-tab="data" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 20h16M6.5 16v-5M12 16V5M17.5 16V9"/></svg>Дані</button>
-    <button role="tab" data-tab="plan" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11zM12 7v6M9 10h6"/></svg>Планувальник</button>
+    <button role="tab" data-tab="plan" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11zM12 7v6M9 10h6"/></svg><span class="wide">Планувальник</span><span class="narrow">План</span></button>
     <button role="tab" data-tab="part" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 5h16v11h-8.5L7 20v-4H4zM8 9h8M8 12h5"/></svg>Участь</button>
     <button role="tab" data-tab="map" aria-selected="false"><svg viewBox="0 0 24 24"><path d="m12 4 9 5-9 5-9-5zM4 13.5l8 4.5 8-4.5"/></svg>Шари</button>
     <button role="tab" data-tab="game" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 20h16M6 20v-6h5v6M11 20V9h7v11M8 6h12M14.5 3v6M8 6v3"/></svg>Гра</button>
@@ -34,6 +35,7 @@
         <button id="btn-sources" class="link">Звідки дані</button>
       </section>
       <section id="tab-home" class="tab"></section>
+      <section id="tab-strategy" class="tab" hidden></section>
       <section id="tab-data" class="tab" hidden></section>
       <section id="tab-plan" class="tab" hidden>
         <div id="plan-main"></div>

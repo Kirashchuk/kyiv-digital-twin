@@ -353,32 +353,20 @@ def main() -> None:
     net, info = walk.build(area_, refresh="--refresh" in sys.argv)
     print(f"Пішохідна мережа: {info}; {walk.write(net, OUT / 'walk.kdt') // 1024} КБ")
     px, py = (lon - wb) * KX, (lat - sb) * KY
-    q = shapely.points(px, py)
     d10, straight, who, places = {}, {}, {}, {}
     for s in SERVICES:
         sid = s["id"]
-        if sid == "park":                  # входи: усі вузли мережі всередині полігона; парк без стежок — його найближчий край
+        if sid == "park":
             polys = shapely.transform(np.array([g for g, _ in green], dtype=object), lambda c: (c - [wb, sb]) * [KX, KY])
-            own, inside = shapely.STRtree(shapely.points(net.x, net.y)).query(shapely.buffer(polys, 8), predicate="contains")
-            rest = np.setdiff1d(np.arange(len(polys)), own)
-            edge_pts = shapely.get_coordinates(shapely.get_point(shapely.get_exterior_ring(shapely.get_geometry(polys[rest], 0)), 0))
-            sx, sy = np.r_[net.x[inside], edge_pts[:, 0]], np.r_[net.y[inside], edge_pts[:, 1]]
-            owner = np.r_[own, rest]
-            tree = shapely.STRtree(polys)
+            sx, sy, owner = walk.park_entries(net, polys)
+            shapes = polys
         else:
             p_ = np.array([(a_, b_) for a_, b_, _ in pts[sid]])
             sx, sy, owner = (p_[:, 0] - wb) * KX, (p_[:, 1] - sb) * KY, np.arange(len(p_))
-            tree = shapely.STRtree(shapely.points(sx, sy))
-        d, w_ = net.nearest(sx, sy, px, py)
-        ix, dd = tree.query_nearest(q, return_distance=True, all_matches=False)
-        st = np.full(len(oids), 9e9)
-        st[ix[0]] = dd
-        direct = st <= walk.DIRECT_M
-        d = np.where(direct, st, np.maximum(d, st))
+            shapes = shapely.points(sx, sy)
+        d, st, w_, near_ix = walk.on_foot(net, sx, sy, shapes, px, py)
         if sid != "park":
-            near_ix = np.zeros(len(oids), int)
-            near_ix[ix[0]] = ix[1]
-            w_ = np.where(direct, near_ix, w_)
+            w_ = np.where(st <= walk.DIRECT_M, near_ix, w_)
         d10[sid] = np.minimum(np.round(np.minimum(d, 1e6) / STEP_M), 255).astype(np.uint8)
         straight[sid] = np.minimum(np.round(np.minimum(st, 1e6) / STEP_M), 255).astype(np.uint8)
         who[sid] = np.where(d < walk.MAX_M, w_, -1)

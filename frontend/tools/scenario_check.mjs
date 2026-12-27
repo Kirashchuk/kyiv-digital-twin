@@ -80,6 +80,16 @@ if (part('main')) {
   await page.waitForSelector('#d-lv', { timeout: STEP }).catch(() => {});
   check('транспортна доступність на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'transit' && document.querySelectorAll('#d-tr .bar').length === 27, null, { timeout: STEP }).then(() => true, () => false), await text(page, '#d-tr .stat'));
 
+  // стратегічний профіль: 18 показників × (місто + 10 районів), профіль району, показник району на карті
+  await page.click('#rail [data-tab=strategy]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#tab-strategy [data-k]', { timeout: STEP }).catch(() => {});
+  check('стратегічний профіль: усі райони', await page.locator('#tab-strategy [data-k]').count() === 18 * 11, `${await page.locator('#tab-strategy [data-k]').count()}`);
+  await page.click('#tab-strategy [data-ind=density]', { timeout: STEP }).catch(() => {});
+  check('показник районів на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:density', null, { timeout: STEP }).then(() => true, () => false), await text(page, '#legend b'));
+  await page.selectOption('#s-dist', { label: 'Оболонський' }, { timeout: STEP }).catch(() => {});
+  check('профіль району', await page.locator('.district tbody tr:not(.dir)').count() === 18 && await page.locator('.sides li').count() > 0, await text(page, '.sides'));
+  await page.click('#rail [data-tab=data]', { timeout: STEP }).catch(() => {});
+
   // 3) таблиці міста: відкрити, знайти, побачити на карті
   await page.click('[data-topic=tables]', { timeout: STEP }).catch(() => {});
   await page.click('[data-table=culture]', { timeout: STEP }).catch(() => {});

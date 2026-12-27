@@ -3,6 +3,7 @@
 import { api } from './api';
 import { fetchKdt } from './kdt';
 import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
+import type { History, Profile } from './profile-core';
 import type { WalkNet } from './walk-core';
 
 export interface Service {
@@ -166,6 +167,11 @@ export async function transitOf(h: Home): Promise<HomeTransit | null> {
   }
   try { const [c, cell] = await Promise.all([loadTransit(), p]); return homeTransit(c, cell, h.oid); } catch { return null; }
 }
+
+// ------------------------------------------------------------------ стратегічний профіль (tools/build_profile.py)
+export const loadProfile = once<Profile>(() => json('profile.json'));
+/** Ті самі показники за минулі місяці, по запису на місяць. */
+export const loadHistory = once<History>(() => json('history.json'));
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;

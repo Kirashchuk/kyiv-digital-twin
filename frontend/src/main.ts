@@ -2,11 +2,11 @@
 //
 // Стартовий фрагмент збірки — лише MapLibre і оболонка інтерфейсу (≤ 400 КБ gzip). deck.gl із шарами (deck.ts)
 // — окремий фрагмент: його запит іде одразу, паралельно з каталогом і стилем підкладки, тож підкладка
-// з'являється, не чекаючи 3D-рушія. Вкладки «Дані», «Планувальник», «Участь» і картка об'єкта — окремі фрагменти,
+// з'являється, не чекаючи 3D-рушія. Вкладки «Стратегія», «Дані», «Планувальник», «Участь» і картка об'єкта — окремі фрагменти,
 // що вантажаться, коли знадобляться (участь — одразу, але не блокує карту).
 //
-// Задум: не «показати місто», а відповісти на питання «кому чого бракує і де це виправити»:
-// будинок (home) → місто й райони (data) → нове місце (planner) → пропозиція (participation).
+// Задум: підтримати стратегічне планування міста. Профіль районів (profile) показує, де яка різниця, дані (data)
+// і паспорт будинку (home) її пояснюють, планувальник (planner) перевіряє нове місце, участь (participation) веде до пропозиції.
 import './styles.css';
 import type { PickingInfo } from '@deck.gl/core';
 import { api, STATIC, type LayerMeta } from './api';
@@ -29,6 +29,7 @@ const participation = import('./ui/participation');
 const objectCard = () => import('./ui/object');
 const planner = () => import('./ui/planner');
 const dataTab = () => import('./ui/data');
+const strategyTab = () => import('./ui/profile');
 const gameMode = () => import('./game/mode');
 
 const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
@@ -64,12 +65,13 @@ async function boot() {
   const ensurePlanner = () => (plannerReady ??= planner().then((m) => { m.initPlanner(); m.initFlood(); return m; }));
   let gameOpened = false;
   onTab((tab) => {
+    if (tab === 'strategy') void strategyTab().then((m) => m.openStrategy());
     if (tab === 'data') void dataTab().then((m) => m.openData());
     if (tab === 'plan' && !plannerReady) void ensurePlanner().then((m) => m.openPlan({}));
     if (tab === 'home') renderHomeIntro();
     if (tab === 'game') { state.overlay = null; void gameMode().then((m) => m.openGame(map, () => deck)); gameOpened = true; } else if (gameOpened) void gameMode().then((m) => m.leaveGame());
     // лінії й точки попереднього розділу не тягнуться далі; пропозиція (part) лишає план перед очима
-    if (tab === 'map' || tab === 'data') {
+    if (tab === 'map' || tab === 'data' || tab === 'strategy') {
       if (state.overlay) { state.overlay = null; emit(); }
       if (state.paint?.key.startsWith('plan:')) clearPaint();
     }
@@ -169,9 +171,10 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?game=… — місто, змінене у грі
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?s=<район> — стратегічний профіль, ?game=… — місто, змінене у грі
   const q = new URLSearchParams(location.search);
   if (/^[a-z_]+$/.test(q.get('t') ?? '')) { (await dataTab()).openTableLink(q.get('t')!); openTab('data'); }
+  if (q.has('s')) { (await strategyTab()).openProfileLink(q.get('s')!); openTab('strategy'); }
   if (q.has('game')) openTab('game');
   if (q.get('plan')) {
     const m = await ensurePlanner();

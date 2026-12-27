@@ -1,5 +1,5 @@
 // «Мій будинок»: паспорт одного будинку — що з 13 послуг є поруч, чого бракує, з чим порівняти, хто обслуговує.
-// Відповідь на питання «чого бракує саме мені» і вхід до планувальника: «де це виправити».
+// Показує, як місто працює для одного дому, і це вхід до планувальника: «де це виправити».
 import {
   addressOf, byGroup, districtNames, fmtM, homeAt, homeOf, KX, KY, loadCity, loadPaused, loadTransit, loadWalk, pct, people, plural, radiusAt, shareCloser, transitOf, walkMinutes, type Home, type Service,
 } from '../access';

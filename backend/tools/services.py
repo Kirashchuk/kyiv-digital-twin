@@ -17,6 +17,7 @@ import csv
 import io
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -111,6 +112,28 @@ def shelter_registry() -> dict[str, int]:
     active = [a != 0 for a in c["actual"]]
     return {"total": len(hours), "active": sum(active), "open": sum(a and "цілодобово" in h for a, h in zip(active, hours)),
             "pupils_only": sum(a and "цілодобово" not in h and any(p in h for p in PUPILS) for a, h in zip(active, hours))}
+
+
+_NO_ACCESS = re.compile(r"^\s*(ні\b|не\b|від\w*сут|відуст|немає)", re.I)
+_ACCESS = re.compile(r"наявн|забезпеч|обладн|пандус|доступ|ліфт", re.I)
+
+
+def step_free(note, kind) -> bool:
+    """Чи вказано в реєстрі доступ для людей на візку. Поле `invalid` заповнюють вільним текстом (є й чужі дані, навіть
+    телефони): відмова — ні, ствердна відповідь — так, порожнє чи незрозуміле — за видом укриття («… з пандусом»)."""
+    note = str(note or "")
+    if _NO_ACCESS.search(note):
+        return False
+    return bool(_ACCESS.search(note)) or "з пандусом" in str(kind or "").lower()
+
+
+def step_free_shelters() -> list[tuple[float, float, str]]:
+    """Цілодобові укриття для всіх, де реєстр указує пандус, ліфт чи інший доступ. Назв не повертає."""
+    s, c = _columns("shelters")
+    x, y = _undelta(s["x"]) / s["scale"], _undelta(s["y"]) / s["scale"]
+    ok = USABLE["shelters"]
+    return [(float(a), float(b), "") for a, b, act, h, note, kind in zip(x, y, c["actual"], c["working_time"], c["invalid"], c["kind"])
+            if ok({"actual": act, "working_time": h}) and step_free(note, kind)]
 
 
 def osm_points() -> dict[str, list[tuple[float, float, str]]]:
