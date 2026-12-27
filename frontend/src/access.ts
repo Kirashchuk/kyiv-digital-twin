@@ -3,6 +3,7 @@
 import { api } from './api';
 import { fetchKdt } from './kdt';
 import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
+import type { Appeals } from './appeals-core';
 import type { GreenHistory } from './change-core';
 import type { Goals } from './goals-core';
 import type { History, Profile } from './profile-core';
@@ -190,6 +191,7 @@ export const loadGreenHistory = once<GreenHistory>(() => json('green-history.jso
 export const loadGreenChange = once<Uint8Array>(() => fetchKdt(`${DIR}green-change.kdt`));
 /** Цілі міста з Плану заходів і факт зі звіту; файл ведеться вручну, бо документи скановані. */
 export const loadGoals = once<Goals>(() => json('goals.json'));
+export const loadAppeals = once<Appeals>(() => json('appeals.json'));
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;

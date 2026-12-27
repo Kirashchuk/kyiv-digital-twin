@@ -14,7 +14,7 @@ let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
 /** Вигляди вкладки; кожен малює себе в #s-body. */
-const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['changes', 'Зміни']];
+const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['appeals', 'Звернення'], ['changes', 'Зміни']];
 let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
@@ -69,6 +69,7 @@ function render() {
   };
   const body = document.getElementById('s-body')!;
   if (view === 'goals') renderGoals(body, d, k, show).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+  else if (view === 'appeals') void import('./appeals').then((m) => { if (body.isConnected) return m.renderAppeals(body, d, k, show); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else if (view === 'changes') void import('./changes').then((m) => { if (body.isConnected) return m.renderChanges(body, d, past, k); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else renderState(body, d);
 }
