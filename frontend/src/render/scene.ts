@@ -9,15 +9,20 @@
 // рельєфом кроків 3–5 немає: ті самі шейдери пишуть одразу на екран поверх підкладки.
 import { _LayersPass as LayersPass } from '@deck.gl/core';
 import type * as maplibregl from 'maplibre-gl';
+import { MIN_SCALE, nextScale } from '../device';
 import { quality } from '../quality';
 import { emit, state } from '../state';
 import { sunTimestamp, sunVector } from '../sun';
+import { cameraOf } from './camera';
 import { COMMON_FS, MODE } from './glsl';
 import { sceneOn, support } from './mode';
 import { computeSky, SKY_H, SKY_W, type Sky, type V3 } from './sky';
 
-/** Чи рухається карта (deck.ts). */
-export const motion = { on: false };
+/** Чи рухається карта і найменший проміжок між кадрами, який дає екран, мс (deck.ts). */
+export const motion = { on: false, best: 1000 / 60 };
+const SCALE_KEY = 'kdt.scale';
+/** Скільки мілісекунд карти тіней можуть відставати від нових будинків: тайли приходять десятками, а перезняти карти — найдорожче в кадрі. */
+const MAPS_LAG = 400, LOADING_LAG = 1500;
 
 /** Шари моделі міста: лише вони освітлюються сценою; решта — дані й підписи поверх неї. */
 const WORLD = /^(buildings|trees|decor|backdrop)/;
@@ -32,8 +37,13 @@ const X0 = commonX(LON0), Y0 = commonY(LAT0);
 export const toWorld = (lon: number, lat: number): [number, number] => [(commonX(lon) - X0) * M_PER_UNIT, (commonY(lat) - Y0) * M_PER_UNIT];
 
 const TOP = 190, TOP_TERRAIN = 320;     // запас висоти для карти тіней, м: рівне місто і з рельєфом
-interface Region { x: number; y: number; half: number; key: string; sunKey: string; heightKey: string; matrix: number[] }
-const region = (): Region => ({ x: 0, y: 0, half: 0, key: '', sunKey: '', heightKey: '', matrix: IDENTITY });
+interface Region {
+  x: number; y: number; half: number; key: string;
+  sunKey: string; matrix: number[];                       // карта тіней: для чого знята й матриця, з якою її читати
+  heightKey: string; open: [number, number, number];      // карта неба: для чого знята, середина й половина ділянки
+  place: string; version: number; at: number;             // ділянка й сонце; модель міста для карт; з якого часу
+}
+const region = (): Region => ({ x: 0, y: 0, half: 0, key: '', sunKey: '', matrix: IDENTITY, heightKey: '', open: [0, 0, 1], place: '', version: -1, at: 0 });
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Вуличні ліхтарі (decor.ts): [довгота, широта, 1 — тепле світло] і ділянка, для якої їх розставлено. */
@@ -175,6 +185,7 @@ export class Scene {
   private tex: Record<string, any> = {};
   private fbo: Record<string, any> = {};
   private programs: Record<string, { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }> = {};
+  private building: Record<string, WebGLProgram> = {};    // програми, збірку яких почато
   private vao: WebGLVertexArrayObject | null = null;
   private near = region(); private far = region();
   private sky: Sky | null = null; private skyKey = NaN; private sun: V3 = [0, 0, 1];
@@ -182,6 +193,18 @@ export class Scene {
   private lampKey = -1; private lampBuffer: WebGLBuffer | null = null; private lampVao: WebGLVertexArrayObject | null = null;
   /** Рівень землі під центром виду, м: не нуль лише з рельєфом. */
   private floor = 0;
+  /** Карти тіней ще не бачили останніх будинків: кадр треба повторити. */
+  private late = false;
+  /** Частка роздільності сцени під час руху (device.ts, nextScale): наступного разу рух починається з підібраної. */
+  private scale = Math.min(1, Math.max(MIN_SCALE, +(localStorage.getItem(SCALE_KEY) ?? 1) || 1));
+  private gaps: number[] = []; private frameAt = 0; private calm = 0; private patience = 8;
+  /** Чи роздільність під час руху вже найменша: далі допоможе лише простіша графіка. */
+  get strained() { return !this.active || this.vain || this.scale <= MIN_SCALE; }
+  /** Менша роздільність не пришвидшила рух: гальмує щось інше, тож розмивати картинку дарма. */
+  private vain = false; private before: { scale: number; gap: number } | null = null;
+  private ready = false; private timer = 0;
+  /** Скільки разів уточнювати нерухомий кадр зараз. */
+  private limit = 0;
   samples = 0; private seen = ''; private mapVersion = 0; private mapSize = [0, 0];
   private jitter = [0, 0]; 
   private fresh = false;
@@ -198,7 +221,7 @@ export class Scene {
     this.device = device; this.deck = deck;
     const gl = (this.gl = device.gl as WebGL2RenderingContext);
     support.float = !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
-    this.tex = {}; this.fbo = {}; this.programs = {};
+    this.tex = {}; this.fbo = {}; this.programs = {}; this.building = {}; this.ready = false;
     this.near = region(); this.far = region(); this.seen = ''; this.skyKey = NaN; this.mapSize = [0, 0];
     this.vao = gl.createVertexArray();
     this.pass = new WorldPass(device, this);
@@ -210,7 +233,10 @@ export class Scene {
     this.tex.sky = t('rgba16float', SKY_W, SKY_H);
     this.clearDepth(this.tex.noShadow);
     support.float &&= this.probe();
-    if (!support.float) queueMicrotask(emit);                    // підкладка вже чекає на повну сцену: повернути їй звичайний вигляд
+    if (support.float) {
+      for (const [name, fs] of Object.entries({ open: OPEN_FS, openBlur: OPEN_BLUR_FS, add: ADD_FS, down: DOWN_FS, up: UP_FS, show: SHOW_FS })) this.prepare(name, fs);
+      this.prepare('lamp', LAMP_FS, LAMP_VS);
+    } else queueMicrotask(emit);                    // підкладка вже чекає на повну сцену: повернути їй звичайний вигляд
     this.lampKey = -1; this.lampBuffer = gl.createBuffer(); this.lampVao = gl.createVertexArray();
     this.map.triggerRepaint();
   }
@@ -218,8 +244,8 @@ export class Scene {
   cleanup() {
     for (const f of Object.values(this.fbo)) f.destroy();
     for (const t of Object.values(this.tex)) t.destroy();
-    for (const { p } of Object.values(this.programs)) this.gl?.deleteProgram(p);
-    this.tex = {}; this.fbo = {}; this.programs = {}; this.device = null; this.active = false;
+    for (const p of [...Object.values(this.programs).map((x) => x.p), ...Object.values(this.building)]) this.gl?.deleteProgram(p);
+    this.tex = {}; this.fbo = {}; this.programs = {}; this.building = {}; this.device = null; this.active = false;
   }
   /** Чи справді відеокарта пише й читає яскравість понад 1: краще простіша графіка, ніж чорний екран. */
   private probe(): boolean {
@@ -296,24 +322,9 @@ export class Scene {
       const [a, b, c] = [0, 1, 2].map((i) => (un[i] * x + un[i + 4] * y + un[i + 8] * z + un[i + 12]) / k);
       return [(a - X0) * M_PER_UNIT, (b - Y0) * M_PER_UNIT, c * M_PER_UNIT];
     };
-    // камера — перетин двох променів крізь екран
-    const ray = (x: number, y: number) => { const a = world(x, y, -1), b = world(x, y, 1); return { a, d: [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as V3 }; };
-    const r1 = ray(0, 0), r2 = ray(w, h);
-    const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const o: V3 = [r1.a[0] - r2.a[0], r1.a[1] - r2.a[1], r1.a[2] - r2.a[2]];
-    const A = dot(r1.d, r1.d), B = dot(r1.d, r2.d), C = dot(r2.d, r2.d), D = dot(r1.d, o), E = dot(r2.d, o);
-    const t = (B * E - C * D) / (A * C - B * B);
-    const eye: V3 = [r1.a[0] + r1.d[0] * t, r1.a[1] + r1.d[1] * t, r1.a[2] + r1.d[2] * t];
-    // промені в кутах (екран: вісь y вниз), вирівняні по глибині — між ними шейдер інтерполює лінійно
-    const mid = ray(w / 2, h / 2).d, len = Math.hypot(...mid), f = mid.map((v) => v / len) as V3;
-    const corner = (x: number, y: number) => { const d = ray(x, y).d, k = dot(d, f); return d.map((v) => v / k); };
-    const lb = corner(0, h), rb = corner(w, h), lt = corner(0, 0);
-    this.frame = {
-      origin: [(cx - X0) * M_PER_UNIT, (cy - Y0) * M_PER_UNIT, 0], common: offset ? [0, 0, 0] : [cx, cy, 0], eye,
-      rays: [lb, [rb[0] - lb[0], rb[1] - lb[1], rb[2] - lb[2]], [lt[0] - lb[0], lt[1] - lb[1], lt[2] - lb[2]]],
-      pixel: Math.hypot(rb[0] - lb[0], rb[1] - lb[1], rb[2] - lb[2]) / w,
-    };
-    return { center: [(commonX(vp.longitude) - X0) * M_PER_UNIT, (commonY(vp.latitude) - Y0) * M_PER_UNIT], f };
+    const { eye, forward, rays, pixel } = cameraOf(world, w, h);
+    this.frame = { origin: [(cx - X0) * M_PER_UNIT, (cy - Y0) * M_PER_UNIT, 0], common: offset ? [0, 0, 0] : [cx, cy, 0], eye, rays, pixel };
+    return { center: [(commonX(vp.longitude) - X0) * M_PER_UNIT, (commonY(vp.latitude) - Y0) * M_PER_UNIT], f: forward };
   }
   /** Промені кутів екрана й картинка підкладки — для шару землі й неба. */
   ground() { const [r0, rx, ry] = this.frame!.rays.map((r) => [...r, 0]); return { r0, rx, ry, kdt_ground: this.tex.map ?? this.tex.white }; }
@@ -344,33 +355,39 @@ export class Scene {
     return (this.fbo[name] = this.device.createFramebuffer({ id: name, width: size, height: size, depthStencilAttachment: this.tex[name] }));
   }
 
-  private maps(opts: any, r: Region, slot: 0 | 1): boolean {
-    const q = quality(), lit = state.shadows && this.sun[2] > 0.005;
-    const sunKey = lit ? `${r.key}:${this.floor}:${Scene.version}:${this.skyKey}` : '';
-    let drawn = false;
-    if (lit && r.sunKey !== sunKey) {
-      r.sunKey = sunKey; r.matrix = this.sunMatrix(r);
-      this.pass.mode = MODE.sun; this.pass.slot = slot;
-      this.pass.draw(opts, this.target(`sun${slot}`, q.sunMaps[slot]), CASTERS);
-      drawn = true;
-    }
-    const heightKey = `${r.key}:${Scene.version}`;
-    if (q.openMap && this.realistic() && !state.terrain && r.heightKey !== heightKey) {
-      r.heightKey = heightKey;
-      const size = q.openMap;
-      this.pass.mode = MODE.height; this.pass.slot = slot;
-      this.pass.draw(opts, this.target('height', size), CASTERS);
-      for (const n of ['openRaw', `open${slot}`]) this.color(n, size, size, 'rgba8unorm');
-      this.full('open', OPEN_FS, 'openRaw', { uH: this.tex.height }, { uM: (2 * r.half) / size });
-      this.full('openBlur', OPEN_BLUR_FS, `open${slot}`, { uT: this.tex.openRaw, uH: this.tex.height }, {});
-      drawn = true;
-    }
-    return drawn;
+  /**
+   * Чи час перезняти карти ділянки. Нове місце чи сонце — одразу, а нові будинки на тій самій ділянці — рідше:
+   * тайли приходять десятками, і перезнімати карти з кожним означало б ривки під час усього завантаження.
+   */
+  private renew(r: Region, loading: boolean) {
+    const place = `${r.key}:${this.floor}:${state.shadows && this.sun[2] > 0.005 ? this.skyKey : ''}`, now = performance.now();
+    if (r.place !== place || (r.version !== Scene.version && now - r.at > (loading ? LOADING_LAG : MAPS_LAG))) { r.place = place; r.version = Scene.version; r.at = now; }
+    else if (r.version !== Scene.version) this.late = true;
+  }
+  private sunMap(opts: any, r: Region, slot: 0 | 1): boolean {
+    const key = state.shadows && this.sun[2] > 0.005 ? `${r.place}:${r.version}` : '';
+    if (!key || r.sunKey === key) return false;
+    r.sunKey = key; r.matrix = this.sunMatrix(r);
+    this.pass.mode = MODE.sun; this.pass.slot = slot;
+    this.pass.draw(opts, this.target(`sun${slot}`, quality().sunMaps[slot]), CASTERS);
+    return true;
+  }
+  /** Карта «скільки неба видно»: відстає непомітно, тож під час руху лишається попередня. */
+  private skyMap(opts: any, r: Region, slot: 0 | 1): boolean {
+    const size = quality().openMap, key = `${r.key}:${r.version}`;
+    if (!size || state.terrain || r.heightKey === key || (motion.on && r.heightKey)) return false;
+    r.heightKey = key; r.open = [r.x, r.y, r.half];
+    this.pass.mode = MODE.height; this.pass.slot = slot;
+    this.pass.draw(opts, this.target('height', size), CASTERS);
+    for (const n of ['openRaw', `open${slot}`]) this.color(n, size, size, 'rgba8unorm');
+    this.full('open', OPEN_FS, 'openRaw', { uH: this.tex.height }, { uM: (2 * r.half) / size });
+    this.full('openBlur', OPEN_BLUR_FS, `open${slot}`, { uT: this.tex.openRaw, uH: this.tex.height }, {});
+    return true;
   }
 
   /** Карта світла ліхтарів — лише коли темно й лише після нового розставлення. */
   private light() {
-    if (this.sun[2] > 0.08 || !state.decor || this.lampKey === lamps.version) return;
+    if (this.sun[2] > 0.08 || !state.lamps || this.lampKey === lamps.version) return;
     this.lampKey = lamps.version;
     const gl = this.gl, size = 1024, { p, u } = this.program('lamp', LAMP_FS, LAMP_VS);
     this.color('lamps', size, size, 'rgba16float');
@@ -403,8 +420,11 @@ export class Scene {
     this.updateSky();
     this.floor = state.terrain ? Math.round(this.map.getCenterElevation?.() ?? 0) : 0;
     const { center, f } = this.updateCamera(vp);
+    if (sceneOn() && !(this.ready ||= this.built())) { this.active = false; this.again(); return; }
     this.active = sceneOn() && !!this.tex.map;
     this.hot = opts.layers.some((l: any) => l.kdtHot);
+    this.late = false;
+    const loading = opts.layers.some((l: any) => l.id === 'buildings' && !l.isLoaded);
     if (this.realistic()) {
       const eye = this.frame!.eye, D = Math.hypot(eye[0] - center[0], eye[1] - center[1], eye[2]), flat = Math.hypot(f[0], f[1]);
       const dir = flat > 1e-3 ? [f[0] / flat, f[1] / flat] : [0, 0];
@@ -413,18 +433,24 @@ export class Scene {
       const a = at(0.12), b = at(1.1);
       this.place(this.near, a[0], a[1], Math.min(Math.max(D * 0.56 * aspect, 140), 9000), 1.12);
       this.place(this.far, b[0], b[1], Math.min(Math.max(D * (0.75 + 1.5 * flat) * aspect, 700), 15000), 1.15);
-      // під час руху — не більше однієї карти за кадр, щоб не було ривка
-      if (!this.maps(opts, this.near, 0) || !motion.on) this.maps(opts, this.far, 1);
+      const { near, far } = this;
+      this.renew(near, loading); this.renew(far, loading);
+      // не більше однієї карти за кадр, щоб не було ривка
+      if (this.sunMap(opts, near, 0) || this.sunMap(opts, far, 1) || this.skyMap(opts, near, 0) || this.skyMap(opts, far, 1)) this.late = true;
     }
-    if (!this.active) return;
+    if (!this.active) { if (this.late) this.again(); return; }
     this.light();
 
-    const [w, h] = this.device.canvasContext.getDrawingBufferSize();
+    this.pace();
+    const full = this.device.canvasContext.getDrawingBufferSize(), k = motion.on ? this.scale : 1;
+    const w = Math.max(1, Math.round(full[0] * k)), h = Math.max(1, Math.round(full[1] * k));
     const layers = opts.layers.filter((l: any) => l.isDrawable && l.props.visible).length;
-    const seen = [w, h, this.mapVersion, Scene.version, this.skyKey, state.shadows, this.near.key, this.far.key, layers, ...vp.viewProjectionMatrix].join();
+    const seen = [w, h, this.mapVersion, Scene.version, this.skyKey, state.shadows, this.near.sunKey, this.far.sunKey, this.near.heightKey, this.far.heightKey, layers, ...vp.viewProjectionMatrix].join();
     if (seen !== this.seen || motion.on) { this.seen = seen; this.samples = 0; }
     this.fresh = false;
-    if (this.samples >= q.samples) return;
+    // поки довантажуються будинки, кадр почнеться заново: уточнювати його рано
+    this.limit = loading ? Math.min(2, q.samples) : q.samples;
+    if (this.samples >= this.limit) return;
 
     const n = this.samples;
     this.jitter = n ? [(halton(n, 2) * 2) / w, (halton(n, 3) * 2) / h] : [0, 0];
@@ -439,6 +465,33 @@ export class Scene {
     this.full('add', ADD_FS, 'sum', { uT: this.tex.scene }, { uK: 1 / (n + 1) }, n > 0 ? 'mix' : 'none');
     this.samples++;
     this.bloom(w, h);
+  }
+
+  /** Повторити кадр трохи згодом: ще не все зібрано чи знято, а складання кадру, яке повторювало б його саме, не працює. */
+  private again() {
+    if (this.timer) return;
+    this.timer = window.setTimeout(() => { this.timer = 0; this.deck?.redraw('сцена ще готується'); }, 60);
+  }
+  /** Підібрати роздільність під час руху за проміжками між кадрами: рішення — за серединою кожних восьми, а коли ривки сильні, то й раніше. */
+  private pace() {
+    const now = performance.now(), gap = now - this.frameAt;
+    this.frameAt = now;
+    if (!motion.on || navigator.webdriver) { this.gaps.length = 0; this.frameAt = motion.on ? now : Infinity; return; }
+    if (gap > 0) this.gaps.push(gap);
+    if (this.gaps.length < 8 && (this.gaps.length < 3 || this.gaps.reduce((a, b) => a + b, 0) < 400)) return;
+    const mid = this.gaps.sort((a, b) => a - b)[this.gaps.length >> 1], was = this.scale;
+    this.gaps.length = 0;
+    const slow = mid > Math.max(20, motion.best * 1.25);
+    this.calm = slow ? 0 : this.calm + 1;
+    const { before } = this;
+    this.before = null;
+    if (slow && before && mid > before.gap * 0.93) { this.vain = true; this.scale = before.scale; }
+    else if (!this.vain) this.scale = nextScale(was, mid, motion.best, this.calm >= this.patience ? 8 : 0);
+    if (this.scale === was) return;
+    if (this.scale < was) this.before = { scale: was, gap: mid };
+    // підняли — і знову затримка: наступну спробу відкладаємо вдвічі далі
+    if (this.scale > was) { this.calm = 0; this.patience = Math.min(512, this.patience * 2); }
+    localStorage.setItem(SCALE_KEY, String(this.scale));
   }
 
   private bloom(w: number, h: number) {
@@ -458,7 +511,7 @@ export class Scene {
     const s = this.tex.sum;
     if (!s) return false;
     this.full('show', SHOW_FS, null, { uT: s, uD: this.tex.depth, uB: this.tex.b0 }, { uPx: [1 / s.width, 1 / s.height], uSmooth: Math.max(0, 1 - (this.samples - 1) / 5), uBloom: 0.12 }, 'none', true);
-    return this.samples < quality().samples || this.fresh;
+    return this.samples < this.limit || this.fresh || this.late;
   }
 
   // ---------------------------------------------------------------- дрібниці WebGL
@@ -468,15 +521,27 @@ export class Scene {
     this.tex[name] = this.make(format, w, h);
     this.fbo[name] = this.device.createFramebuffer({ id: name, width: w, height: h, colorAttachments: [this.tex[name]], depthStencilAttachment: null });
   }
-  private program(name: string, fs: string, vs = FULL_VS) {
-    if (this.programs[name]) return this.programs[name];
+  /** Почати збірку програми, не чекаючи на неї: відеокарта збирає їх паралельно, а сторінка не завмирає. */
+  private prepare(name: string, fs: string, vs = FULL_VS) {
     const gl = this.gl, p = gl.createProgram()!;
     for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(name, gl.getShaderInfoLog(s));
     }
     gl.linkProgram(p);
+    this.building[name] = p;
+  }
+  /** Чи зібрано всі програми сцени (там, де браузер уміє про це сказати, не чекаючи). */
+  private built() {
+    const ext = this.gl.getExtension('KHR_parallel_shader_compile');
+    return !ext || Object.values(this.building).every((p) => this.gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR));
+  }
+  private program(name: string, fs: string, vs = FULL_VS) {
+    if (this.programs[name]) return this.programs[name];
+    if (!this.building[name]) this.prepare(name, fs, vs);
+    const gl = this.gl, p = this.building[name];
+    delete this.building[name];
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(name, gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s)));
     const u: Record<string, WebGLUniformLocation | null> = {};
     for (const m of `${vs}${fs}`.matchAll(/uniform (?:sampler2D|float|vec2) ([^;]+);/g)) for (const n of m[1].split(',')) u[n.trim()] = gl.getUniformLocation(p, n.trim());
     return (this.programs[name] = { p, u });
@@ -531,10 +596,10 @@ export class Scene {
       origin: [...(F?.origin ?? [0, 0, 0]), M_PER_UNIT], common0: [...(F?.common ?? [0, 0, 0]), this.floor], eye: [...(F?.eye ?? [0, 0, 1]), F?.pixel ?? 0.001],
       sunDir: [...sun, lit ? 1 : 0], sunE: [...(S?.sun ?? [1, 1, 1]), texel(near, map[0]) * 0.9],
       skyUp: [...(S?.up ?? [1, 1, 1]), S?.exposure ?? 1], skySun: [...(S?.toSun ?? [1, 1, 1]), sun[0] / h], skyAway: [...(S?.away ?? [1, 1, 1]), sun[1] / h],
-      region0: [r.x, r.y, 0.5 / (r.half || 1), open ? texel(near, quality().openMap) : 0],
-      region1: [far.x, far.y, 0.5 / (far.half || 1), texel(far, map[1]) * 0.9],
+      region0: [r.open[0], r.open[1], 0.5 / r.open[2], open ? (2 * near.open[2]) / quality().openMap : 0],
+      region1: [far.open[0], far.open[1], 0.5 / far.open[2], texel(far, map[1]) * 0.9],
       view: [mode, night, mode === MODE.scene && this.samples ? this.samples % 64 : 0, air / 30000],
-      lamp: [lamps.x, lamps.y, 0.5 / lamps.half, night > 0 && tex.lamps && state.decor && !depthOnly ? night * 0.36 : 0],
+      lamp: [lamps.x, lamps.y, 0.5 / lamps.half, night > 0 && tex.lamps && state.lamps && !depthOnly ? night * 0.36 : 0],
       kdt_lampMap: tex.lamps && !depthOnly ? tex.lamps : tex.white,
       jitter: [...(mode === MODE.scene ? this.jitter : [0, 0]), 0, 0],
       kdt_sunMap0: lit ? tex.sun0 : tex.noShadow, kdt_sunMap1: lit ? tex.sun1 : tex.noShadow,

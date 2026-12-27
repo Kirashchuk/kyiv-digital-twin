@@ -15,3 +15,16 @@ export function deviceLevel(touch: boolean, memory: number | undefined, cores: n
  * iPhone обмежує всі сторінки до 30, і це не привід спрощувати графіку.
  */
 export const tooSlow = (fps: number, antialias: boolean, cap: number) => fps < Math.min(antialias ? 40 : 28, cap * 0.65);
+
+/** Найменша частка роздільності сцени під час руху: нижче зникають вікна. */
+export const MIN_SCALE = 0.6;
+/**
+ * Роздільність сцени, поки карта рухається. Рух має бути плавним навіть на вбудованій відеокарті, а розмиту на мить
+ * картинку око під час руху майже не помічає: на зупинці кадр знову повний. `gap` — звичайний проміжок між кадрами, мс,
+ * `best` — найменший, який дає екран (16,7 на 60 Гц), `calm` — скільки разів поспіль кадри йшли без затримки.
+ */
+export function nextScale(scale: number, gap: number, best: number, calm: number): number {
+  const target = Math.max(18, best * 1.1), round = (v: number) => Math.round(v * 20) / 20;
+  if (gap > target * 1.2) return Math.max(MIN_SCALE, Math.min(scale - 0.05, round(scale * Math.max(0.6, Math.sqrt(target / gap)))));
+  return calm >= 8 && scale < 1 ? Math.min(1, round(scale + 0.1)) : scale;
+}

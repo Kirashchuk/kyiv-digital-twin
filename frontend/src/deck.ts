@@ -373,7 +373,8 @@ export class DeckController {
       const dt = (performance.now() - t0) / 1000;
       if (dt < 1.5 || !settled || document.hidden || navigator.webdriver) return;
       const fps = frames / dt;
-      slow = tooSlow(fps, this.antialias, this.cap) ? slow + 1 : 0;
+      // сцена сама знижує роздільність на час руху (scene.ts, pace); простіша графіка — лише якщо й це не допомогло
+      slow = (this.antialias || this.scene.strained) && tooSlow(fps, this.antialias, this.cap) ? slow + 1 : 0;
       if (slow < 2) return;
       slow = 0;
       if (this.antialias) {
@@ -410,6 +411,7 @@ export class DeckController {
       if (t.length < 14) { requestAnimationFrame(step); return; }
       const gaps = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b);
       this.cap = 1000 / Math.max(gaps[6], 4);
+      motion.best = 1000 / this.cap;
     };
     requestAnimationFrame(step);
   }
@@ -474,6 +476,7 @@ export class DeckController {
   render() {
     const cat = state.catalog;
     if (!cat) return;
+    if (state.cars !== this.cars) { this.cars = state.cars; refreshTrees(); }     // авто розставляються разом із деревами
     const layers: Layer[] = [];
     const realistic = currentLook() === 'realistic';
     layers.push(new CompositeLayer({ id: 'composite', scene: this.scene }) as any);
@@ -513,6 +516,7 @@ export class DeckController {
   ground = (lon: number, lat: number) => (state.terrain ? this.map.queryTerrainElevation([lon, lat]) ?? 0 : 0);
 
   private wasDots = false;
+  private cars = state.cars;
   private labelKey = '';
   /** Аналіз на масштабі міста — кружками кварталів (dots.ts); дані для них довантажуються, коли знадобляться. */
   private dotsShown() {

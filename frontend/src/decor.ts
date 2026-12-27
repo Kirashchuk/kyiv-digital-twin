@@ -50,6 +50,7 @@ export function placeDecor(roads: any[], lng: number, lat: number, radius: numbe
     return true;
   };
   cars = []; lamps = [];
+  const busy = state.cars && quality().cars > 0;          // авто вимкнено — не рахуємо місць даремно
   const put = (list: Item[], x: number, y: number, s: Item['s'], c: RGB) => { const lo = x / KX, la = y / KY; list.push({ p: [lo, la, ground(lo, la)], s, c }); };
   if (radius) for (const f of roads) {
     const st = STREETS[f.properties.class as string], t = f.geometry;
@@ -62,20 +63,22 @@ export function placeDecor(roads: any[], lng: number, lat: number, radius: numbe
         const ux = dx / len, uy = dy / len, nx = uy, ny = -ux, dir = Math.atan2(uy, ux);     // n — праворуч за рухом
         const at = (d: number, o: number): [number, number] => [ax + ux * d + nx * o, ay + uy * d + ny * o];
         const inside = (x: number, y: number) => (x - cx) ** 2 + (y - cy) ** 2 < R2;
-        // у русі: крок 7 м уздовж кожної смуги, авто — за випадковістю клітинки
-        for (let side = oneway ? 1 : -1; side <= 1; side += 2) for (let l = 0; l < lanes; l++) {
-          const o = oneway ? (l + 0.5) * (w / lanes) - w / 2 : side * (l + 0.5) * (w / 2 / lanes);
-          for (let d = 4; d < len; d += 7) {
-            const [x, y] = at(d, o), gx = Math.round(x / 7), gy = Math.round(y / 7);
-            if (hash(gx, gy, 31) > st.flow * 0.007 || !inside(x, y) || !clear(x, y, dir)) continue;
+        if (busy) {
+          // у русі: крок 7 м уздовж кожної смуги, авто — за випадковістю клітинки
+          for (let side = oneway ? 1 : -1; side <= 1; side += 2) for (let l = 0; l < lanes; l++) {
+            const o = oneway ? (l + 0.5) * (w / lanes) - w / 2 : side * (l + 0.5) * (w / 2 / lanes);
+            for (let d = 4; d < len; d += 7) {
+              const [x, y] = at(d, o), gx = Math.round(x / 7), gy = Math.round(y / 7);
+              if (hash(gx, gy, 31) > st.flow * 0.007 || !inside(x, y) || !clear(x, y, dir)) continue;
+              car(x, y, side > 0 ? dir : dir + Math.PI, gx, gy);
+            }
+          }
+          // біля бордюру
+          if (st.park) for (let d = 9; d < len - 9; d += 6.2) for (const side of oneway ? [1] : [1, -1]) {
+            const [x, y] = at(d, side * (w / 2 + (f.properties.class === 'service' ? 0.9 : -0.6))), gx = Math.round(x / 3), gy = Math.round(y / 3);
+            if (hash(gx, gy, 57) > st.park * (0.4 + 1.2 * hash(Math.round(x / 60), Math.round(y / 60), 9)) || !inside(x, y) || !clear(x, y, dir)) continue;
             car(x, y, side > 0 ? dir : dir + Math.PI, gx, gy);
           }
-        }
-        // біля бордюру
-        if (st.park) for (let d = 9; d < len - 9; d += 6.2) for (const side of oneway ? [1] : [1, -1]) {
-          const [x, y] = at(d, side * (w / 2 + (f.properties.class === 'service' ? 0.9 : -0.6))), gx = Math.round(x / 3), gy = Math.round(y / 3);
-          if (hash(gx, gy, 57) > st.park * (0.4 + 1.2 * hash(Math.round(x / 60), Math.round(y / 60), 9)) || !inside(x, y) || !clear(x, y, dir)) continue;
-          car(x, y, side > 0 ? dir : dir + Math.PI, gx, gy);
         }
         if (st.lamps) for (let d = 6; d < len; d += 12) {
           const [x0, y0] = at(d, 0);
@@ -105,7 +108,7 @@ export function placeDecor(roads: any[], lng: number, lat: number, radius: numbe
 export const decorCount = () => ({ cars: cars.length, lamps: lamps.length });
 
 export function decorLayers(): any[] {
-  if (!state.decor || !quality().cars) return [];
-  return [cars.length && new DecorLayer({ id: `decor-cars-${version}`, kind: 'car', data: cars }),
-    lamps.length && new DecorLayer({ id: `decor-lamps-${version}`, kind: 'lamp', data: lamps })].filter(Boolean);
+  if (!quality().cars) return [];
+  return [state.cars && cars.length && new DecorLayer({ id: `decor-cars-${version}`, kind: 'car', data: cars }),
+    state.lamps && lamps.length && new DecorLayer({ id: `decor-lamps-${version}`, kind: 'lamp', data: lamps })].filter(Boolean);
 }
