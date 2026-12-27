@@ -10,6 +10,9 @@
 #     від кожного будинку до 13 послуг, мешканці, показники районів) — разом із тайлами або окремо, лише вручну;
 #   * транспортна доступність (tools/build_transit.py, ≈20 с: розклад «Київпастрансу», маршрутки, метро) — першого числа
 #     місяця, вручну й після перерахунку доступності;
+#   * стратегічний профіль міста й районів (tools/build_profile.py, ≈1,5 хв) — один запис на місяць: щоночі перевіряється, чи є
+#     запис за поточний місяць, тож пропущений запуск чи недоступне джерело не лишає прогалини; вручну й після перерахунку
+#     доступності запис поточного місяця оновлюється;
 #   * контури вулиць (tools/build_streets.py, ≈5 хв: OpenStreetMap через Overture Maps, архіви ≈13 МБ) і вітрини перших
 #     поверхів (tools/build_shopfronts.py, ≈20 с: заклади Overture Maps) — лише вручну.
 # Інструменти пишуть файл, лише якщо змінилися самі дані (без міток часу), тож порожніх комітів немає.
@@ -35,6 +38,10 @@ on:
         default: false
       transit:
         description: "Перерахувати транспортну доступність за свіжим розкладом (≈20 с)"
+        type: boolean
+        default: false
+      profile:
+        description: "Оновити стратегічний профіль і запис поточного місяця (≈1,5 хв)"
         type: boolean
         default: false
       streets:
@@ -98,6 +105,10 @@ jobs:
         if: steps.transit.outputs.due == 'true' && (github.event_name != 'workflow_dispatch' || inputs.transit || inputs.buildings || inputs.access)
         continue-on-error: true   # недоступний або неповний розклад лишає попередній розрахунок
         run: python -m tools.build_transit
+      - name: Стратегічний профіль і запис за місяць
+        if: github.event_name != 'workflow_dispatch' || inputs.profile || inputs.transit || inputs.buildings || inputs.access
+        continue-on-error: true   # недоступне джерело відкладає запис на наступну ніч
+        run: python -m tools.build_profile ${{ github.event_name == 'schedule' && '--monthly' || '' }}
       - name: Контури вулиць і вітрини
         if: github.event_name == 'workflow_dispatch' && inputs.streets
         run: |

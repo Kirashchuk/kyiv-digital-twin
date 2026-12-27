@@ -197,6 +197,24 @@ class Net:
         return root
 
 
+def park_entries(net: Net, polys):
+    """Входи в парки: усі вузли мережі всередині полігона; парк без стежок — точка на його межі. → (x, y, номер парку)."""
+    own, inside = shapely.STRtree(shapely.points(net.x, net.y)).query(shapely.buffer(polys, 8), predicate="contains")
+    rest = np.setdiff1d(np.arange(len(polys)), own)
+    edge = shapely.get_coordinates(shapely.get_point(shapely.get_exterior_ring(shapely.get_geometry(polys[rest], 0)), 0))
+    return np.r_[net.x[inside], edge[:, 0]], np.r_[net.y[inside], edge[:, 1]], np.r_[own, rest]
+
+
+def on_foot(net: Net, sx, sy, shapes, px, py):
+    """Відстань пішки від точок p до найближчого об'єкта: до DIRECT_M навпростець, далі мережею, але не менше за пряму.
+    shapes — самі об'єкти (точки або полігони), sx, sy — входи до них. → (пішки, по прямій, номер входу, номер об'єкта по прямій)."""
+    d, who = net.nearest(sx, sy, px, py)
+    ix, dd = shapely.STRtree(shapes).query_nearest(shapely.points(px, py), return_distance=True, all_matches=False)
+    straight, near = np.full(len(px), 9e9), np.zeros(len(px), int)
+    straight[ix[0]], near[ix[0]] = dd, ix[1]
+    return np.where(straight <= DIRECT_M, straight, np.maximum(d, straight)), straight, who, near
+
+
 def obstacles(rail, roads, refresh: bool = False):
     """Те, крізь що не пройти: будинки, паркани й стіни, колії, великі вулиці, вода (метри)."""
     import pyarrow.parquet as pq

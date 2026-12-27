@@ -1,6 +1,7 @@
 // Аналіз на карті: фарбує будинки за даними (state.paint) і показує легенду. Кольори — дві гілки від норми:
 // синя в межах норми, помаранчева поза нею; їх розрізняють і люди з порушенням сприйняття кольорів.
 import { districtOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, loadTransitLevels, radiusFor, radiusText, type Points } from './access';
+import { groups, num, type Indicator } from './profile-core';
 import { emit, state } from './state';
 
 type RGB = [number, number, number];
@@ -113,4 +114,16 @@ export async function paintDistrict(k: number, title: string) {
   const b = await loadBase();
   const on = hexRgb(BAND.ok);
   setPaint(`district:${k}`, (o) => (districtOf(b, o) === k && b.residents[o] ? on : null), title, [[BAND.ok, 'житлові будинки району']]);
+}
+
+const VALUE_STEPS = ['#e9e3d3', '#c3d8d8', '#8fbcc6', '#4d92a6', '#1c5a73'];
+/** Райони за значенням показника: темніше — більше. Без «добре» й «погано», бо частина показників лише описує місто. */
+export async function paintDistricts(i: Indicator, city: string[], order: string[]) {
+  const b = await loadBase();
+  const vals = i.values.slice(1), g = groups(vals), cols = VALUE_STEPS.map(hexRgb);
+  const at = city.map((n) => cols[g[order.indexOf(n)]] ?? null);      // номер району в base.kdt → колір
+  setPaint(`profile:${i.id}`, (o) => at[districtOf(b, o) - 1] ?? null, `${i.title}, ${i.unit}`, VALUE_STEPS.flatMap((c, s): [string, string][] => {
+    const own = vals.filter((_, n) => g[n] === s).sort((x, y) => x - y);
+    return own.length ? [[c, [...new Set([own[0], own[own.length - 1]].map((v) => num(v, i.digits)))].join('–')]] : [];
+  }), 'Колір однаковий для всього району: середнє значення');
 }
