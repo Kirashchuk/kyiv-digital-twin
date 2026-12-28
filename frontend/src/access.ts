@@ -4,6 +4,7 @@ import { api } from './api';
 import { fetchKdt } from './kdt';
 import { readTransitCell, homeTransit, type HomeTransit, type TransitCell, type TransitCity } from './transit-core';
 import type { Appeals } from './appeals-core';
+import type { Population } from './population-core';
 import type { GreenHistory } from './change-core';
 import type { Goals } from './goals-core';
 import { readCells, type Cells, type Land } from './land-core';
@@ -196,6 +197,7 @@ export const loadGoals = once<Goals>(() => json('goals.json'));
 export const loadLand = once<Land>(() => json('land.json'));
 export const loadLandCells = once<Cells>(async () => { const [d, raw] = await Promise.all([loadLand(), fetchKdt(`${DIR}land.kdt`)]); return readCells(raw, d.grid); });
 export const loadAppeals = once<Appeals>(() => json('appeals.json'));
+export const loadPopulation = once<Population>(() => json('population.json'));
 
 // ------------------------------------------------------------------ геометрія й тексти
 export const KX = Math.cos((50.45 * Math.PI) / 180) * 111320;
