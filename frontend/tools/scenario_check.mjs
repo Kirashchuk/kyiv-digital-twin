@@ -99,6 +99,11 @@ if (part('main')) {
   await page.waitForSelector('.theme', { timeout: STEP }).catch(() => {});
   await page.click('[data-theme=lift] summary', { timeout: STEP }).catch(() => {});
   check('звернення на карті', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:appeals-lift', null, { timeout: STEP }).then(() => true, () => false) && await page.locator('.theme').count() === 21, await text(page, '#legend b'));
+  // населення до 2034 року: три діаграми, таблиця районів, наповненість класів на карті
+  await page.click('#tab-strategy [data-view=population]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#s-body .diff', { timeout: STEP }).catch(() => {});
+  check('населення району до 2034 року', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'profile:population-class', null, { timeout: STEP }).then(() => true, () => false)
+    && await page.locator('#s-body .diff').count() === 2 && await page.locator('#s-body [data-col]').count() === 3, await text(page, '#s-body h2'));
   await page.click('#tab-strategy [data-view=changes]', { timeout: STEP }).catch(() => {});
   await page.waitForSelector('#s-body .places li', { timeout: STEP }).catch(() => {});
   check('зміни в часі: зелень району й карта', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'change:green', null, { timeout: STEP }).then(() => true, () => false)
