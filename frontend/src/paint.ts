@@ -48,7 +48,7 @@ function renderLegend() {
   document.body.classList.toggle('analytic', !!l);
   if (!l) return;
   el.innerHTML = `<div class="lg-head"><b>${l.title}</b><button id="lg-close" title="Повернути звичайний вигляд" aria-label="Прибрати фарбування">×</button></div>
-    <ul>${l.rows.map(([c, t]) => `<li><i style="background:${c}"></i>${t}</li>`).join('')}</ul><p class="far-only">Кружок: квартал 300 м, розмір за кількістю мешканців, колір за більшістю</p>${l.note ? `<p>${l.note}</p>` : ''}`;
+    <ul>${l.rows.map(([c, t]) => `<li><i style="background:${c}"></i>${t}</li>`).join('')}</ul>${state.paint?.points?.color ? '' : '<p class="far-only">Кружок: квартал 300 м, розмір за кількістю мешканців, колір за більшістю</p>'}${l.note ? `<p>${l.note}</p>` : ''}`;
   document.getElementById('lg-close')!.onclick = clearPaint;
 }
 

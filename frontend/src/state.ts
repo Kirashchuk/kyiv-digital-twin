@@ -19,7 +19,7 @@ export const state = {
   floodLevel: null as number | null,        // абсолютна позначка води, м
   /** Аналіз на карті: колір кожної будівлі за objectid (доступність, тип забудови, планувальник). null — звичайний вигляд. */
   paint: null as null | { key: string; color: (objectid: number) => [number, number, number] | null;
-    rows?: [string, string][]; points?: { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number }; cells?: Squares },
+    rows?: [string, string][]; points?: { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number; color?: (i: number) => [number, number, number] }; cells?: Squares },
   buildingsMeta: null as any,               // паспорт знімка будівель: дата, висоти, гістограми покриття
   /** Лінії й точки аналізу поверх карти: від будинку до найближчих послуг, місця з планувальника. */
   overlay: null as null | { key: string; lines: { path: number[][]; color: number[]; thin?: boolean }[]; 

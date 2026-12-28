@@ -116,6 +116,15 @@ if (part('main')) {
   await page.click('#s-body [data-land=garages]', { timeout: STEP }).catch(() => {});
   const garages = await squares('land:garages');
   check('територія для розвитку на карті', whole > 1000 && garages > 50 && garages < whole, `${whole} квадратів, гаражі ${garages}`);
+  // черговість вкладень: перша черга за бюджетом на карті, укриття з'являються, коли їхня вага більша
+  await page.click('#tab-strategy [data-view=invest]', { timeout: STEP }).catch(() => {});
+  await page.waitForSelector('#i-list li', { timeout: STEP }).catch(() => {});
+  await page.selectOption('#s-dist', '0', { timeout: STEP }).catch(() => {});       // уся черга міста: понад 500 місць, район менший
+  const queued = (shelter) => page.waitForFunction((s) => { const p = window.__kdt.state.paint; return p?.key.startsWith('invest:all:') && !!document.querySelector('[data-kind=shelter]') === s && p.points.n > 500 && p.points.n; }, shelter, { timeout: STEP }).then((h) => h.jsonValue(), () => 0);
+  const equal = await queued(false);
+  await page.click('#i-more', { timeout: STEP }).catch(() => {});
+  const safer = await queued(true);
+  check('черговість вкладень', equal > 0 && safer > 0 && equal !== safer && await page.locator('.steps tbody tr').count() === 9, `${equal} місць, з укриттями ${safer}`);
   await page.click('#rail [data-tab=data]', { timeout: STEP }).catch(() => {});
 
   // 3) таблиці міста: відкрити, знайти, побачити на карті
