@@ -497,11 +497,11 @@ export class DeckController {
     if (hook.view) layers.push(...hook.view.layers({ ...this.facade(), realistic }));
     // земля й небо — після будинків: рахуються лише пікселі, яких вони не закрили
     layers.push(new BackdropLayer({ id: 'backdrop', scene: this.scene, realistic }) as any);
-    if (state.paint?.points && !dots) {
+    if (state.paint?.points && (!dots || state.paint.points.color)) {
       const pt = state.paint.points;
-      layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: 4.5,
-        getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index], this.ground(pt.lon[index], pt.lat[index])], getFillColor: [28, 35, 33, 255], stroked: true, getLineColor: [255, 255, 255, 255],
-        lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key, this.groundRev, state.terrain] } }));
+      layers.push(new ScatterplotLayer({ id: 'servicepoints', data: { length: pt.n }, pickable: true, billboard: true, radiusUnits: 'pixels', getRadius: pt.color ? 5.5 : 4.5,
+        getPosition: (_: any, { index }: any) => [pt.lon[index], pt.lat[index], this.ground(pt.lon[index], pt.lat[index])], getFillColor: (_: any, { index }: any) => pt.color?.(index) ?? [28, 35, 33], stroked: true, getLineColor: [255, 255, 255, 255],
+        lineWidthUnits: 'pixels', getLineWidth: 1.5, parameters: { depthCompare: 'always', depthWriteEnabled: false } as any, updateTriggers: { getPosition: [state.paint.key, this.groundRev, state.terrain], getFillColor: [state.paint.key] } }));
     }
     if (state.rows) layers.push(this.tableRows(state.rows));
     layers.push(...this.overlayLayers());

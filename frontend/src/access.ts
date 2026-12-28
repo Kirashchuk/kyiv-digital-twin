@@ -7,6 +7,7 @@ import type { Appeals } from './appeals-core';
 import type { Population } from './population-core';
 import type { GreenHistory } from './change-core';
 import type { Goals } from './goals-core';
+import type { Invest } from './invest-core';
 import { readCells, type Cells, type Land } from './land-core';
 import type { History, Profile } from './profile-core';
 import type { WalkNet } from './walk-core';
@@ -35,7 +36,7 @@ export interface City {
   alerts: { count: number; hours: number; longest_h: number; until: string; months: Record<string, [number, number]>; weekday_hour_min: number[][] } | null;
 }
 export interface Base { x: Uint16Array; y: Uint16Array; residents: Uint16Array; district: Uint8Array; type: Uint8Array; green: Uint8Array; n: number }
-export interface Points { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number }
+export interface Points { lon: Float64Array; lat: Float64Array; name: (i: number) => string; n: number; color?: (i: number) => [number, number, number] }
 
 const DIR = 'access/';
 const once = <T,>(fn: () => Promise<T>) => { let p: Promise<T> | null = null; return () => (p ??= fn().catch((e) => { p = null; throw e; })); };
@@ -197,6 +198,8 @@ export const loadGoals = once<Goals>(() => json('goals.json'));
 export const loadLand = once<Land>(() => json('land.json'));
 export const loadLandCells = once<Cells>(async () => { const [d, raw] = await Promise.all([loadLand(), fetchKdt(`${DIR}land.kdt`)]); return readCells(raw, d.grid); });
 export const loadAppeals = once<Appeals>(() => json('appeals.json'));
+/** Місця для нових об'єктів у всіх напрямах і ціни (tools/build_invest.ts). */
+export const loadInvest = once<Invest>(() => json('invest.json'));
 export const loadPopulation = once<Population>(() => json('population.json'));
 
 // ------------------------------------------------------------------ геометрія й тексти

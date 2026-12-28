@@ -14,6 +14,7 @@
 #     запис за поточний місяць, тож пропущений запуск чи недоступне джерело не лишає прогалини; вручну й після перерахунку
 #     доступності запис поточного місяця оновлюється; поруч лягає запис по будинках access/months/<місяць>.kdt, ≈160 КБ;
 #   * територія для розвитку (tools/build_land.py, ≈1 хв: ГІС Києва, OpenStreetMap через Overture) — разом із транспортною доступністю;
+#   * місця для нових об'єктів у черговості вкладень (frontend/tools/build_invest.ts, ≈1,5 хв, Node) — разом із територіями;
 #   * звернення до 1551 (tools/build_appeals.py, ≈20 с на місяць) — щоночі перевіряється, чи є в сумах попередній повний місяць;
 #   * зміни зелені за 2017–2026 роки (tools/build_green_history.py, ≈3 хв) — разом із доступністю; новий рік додають у SCENES вручну
 #     після серпня;
@@ -53,7 +54,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths: [".github/workflows/refresh-data.yml", "backend/tools/**"]
+    paths: [".github/workflows/refresh-data.yml", "backend/tools/**", "frontend/tools/build_invest.ts"]
 
 permissions:
   contents: write   # коміт оновлених знімків
@@ -118,6 +119,14 @@ jobs:
         if: steps.transit.outputs.due == 'true' && (github.event_name != 'workflow_dispatch' || inputs.profile || inputs.transit || inputs.buildings || inputs.access)
         continue-on-error: true   # недоступне джерело лишає попередній розрахунок
         run: python -m tools.build_land
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'pull_request' || steps.transit.outputs.due == 'true'
+        with:
+          node-version: 22
+      - name: Місця для нових об'єктів (черговість вкладень)
+        if: github.event_name == 'pull_request' || steps.transit.outputs.due == 'true'
+        working-directory: frontend
+        run: node tools/build_invest.ts   # мережа не потрібна: рахує з готових файлів доступності й територій
       - name: Звернення до 1551 за районами
         continue-on-error: true   # недоступне джерело відкладає місяць на наступну ніч
         run: python -m tools.build_appeals

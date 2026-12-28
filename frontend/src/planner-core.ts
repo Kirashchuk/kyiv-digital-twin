@@ -83,10 +83,11 @@ export class Reach {
 
 /**
  * Жадібний підбір k точок. allowed(x, y) — чи можна пропонувати місце (поруч є забудова, а не річка чи ліс);
- * done — кого вже охоплюють точки, поставлені вручну; alive — чи результат ще потрібен (інакше null).
+ * done — кого вже охоплюють точки, поставлені вручну; alive — чи результат ще потрібен (інакше null);
+ * min — на скількох мешканцях зупинитися: місця, що допоможуть меншій кількості, не потрібні.
  */
 export async function greedy(reach: Reach, k: number, allowed: (x: number, y: number) => boolean = () => true, done?: Uint8Array,
-  alive: () => boolean = () => true): Promise<Site[] | null> {
+  alive: () => boolean = () => true, min = 0.5): Promise<Site[] | null> {
   const d = reach.d;
   if (!d.n) return [];
   const left = done ? done.slice() : new Uint8Array(d.n);
@@ -121,7 +122,7 @@ export async function greedy(reach: Reach, k: number, allowed: (x: number, y: nu
       [heap[q], heap[i]] = [heap[i], heap[q]]; i = q;
     }
   };
-  for (let c = 0; c < W * H; c++) if (bound[c] > 0.5 && allowed(X(c), Y(c))) { heap.push(c); up(heap.length - 1); }
+  for (let c = 0; c < W * H; c++) if (bound[c] > min && allowed(X(c), Y(c))) { heap.push(c); up(heap.length - 1); }
   const round = new Int32Array(W * H).fill(-1);
   const out: Site[] = [];
   const rest = async () => { if (performance.now() - t > SLICE_MS) { await pause(); t = performance.now(); } return alive(); };
@@ -129,7 +130,7 @@ export async function greedy(reach: Reach, k: number, allowed: (x: number, y: nu
   while (out.length < k) {
     // кілька найкращих клітинок: крок сітки грубий, тож переможця видно лише після уточнення
     const top: number[] = [];
-    while (top.length < REFINE && heap.length && bound[heap[0]] > 0.5) {
+    while (top.length < REFINE && heap.length && bound[heap[0]] > min) {
       const c = heap[0];
       if (round[c] === out.length) {
         top.push(c);

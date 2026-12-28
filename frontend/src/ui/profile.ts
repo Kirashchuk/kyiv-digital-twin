@@ -14,7 +14,7 @@ let p: Profile | null = null, city: City, past: History;
 let k = 0;                                       // 0 — місто, далі номер району
 let link: string | null = null;
 /** Вигляди вкладки; кожен малює себе в #s-body. */
-const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['appeals', 'Звернення'], ['changes', 'Зміни'], ['population', 'Населення'], ['land', 'Де рости']];
+const VIEWS: [string, string][] = [['state', 'Стан'], ['goals', 'Цілі'], ['appeals', 'Звернення'], ['changes', 'Зміни'], ['population', 'Населення'], ['land', 'Де рости'], ['invest', 'Черговість']];
 let view = 'state';
 
 const root = () => document.getElementById('tab-strategy')!;
@@ -24,7 +24,7 @@ const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 export function openProfileLink(name: string, v?: string | null) { link = name; view = VIEWS.some(([id]) => id === v) ? v! : 'state'; }
 
 export async function openStrategy() {
-  if (p && link == null) { if (!state.paint) { if (view === 'goals') render(); else start(); } return; }
+  if (p && link == null) { if (!state.paint) { if (view === 'goals' || view === 'invest') render(); else start(); } return; }
   if (!p) {
     root().innerHTML = '<p class="hint">Завантажую профіль…</p>';
     try { [p, city, past] = await Promise.all([loadProfile(), loadCity(), loadHistory()]); } catch (e: any) { root().innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -73,6 +73,7 @@ function render() {
   else if (view === 'population') void import('./population').then((m) => { if (body.isConnected) return m.renderPopulation(body, d, k, show); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else if (view === 'changes') void import('./changes').then((m) => { if (body.isConnected) return m.renderChanges(body, d, past, k); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else if (view === 'land') void import('./land').then((m) => { if (body.isConnected) return m.renderLand(body, d, k); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+  else if (view === 'invest') void import('./invest').then((m) => { if (body.isConnected) return m.renderInvest(body, d, k); }).catch((e) => { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; });
   else renderState(body, d);
 }
 
