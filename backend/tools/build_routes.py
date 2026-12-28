@@ -37,6 +37,7 @@ import shapely
 from shapely.geometry import LineString, Point, shape
 
 from app.config import BASE_DIR, settings
+from tools.build_population import DISTRICTS
 
 SERVICE = f"{settings.arcgis_base}/Транспорт/FeatureServer"
 DISTRICTS_URL = f"{settings.arcgis_base}/Адреси_полі/FeatureServer/1/query"
@@ -137,7 +138,7 @@ def build(out: Path) -> dict:
     with httpx.Client(timeout=60) as client:
         raw = {mode: fetch_all(client, f"{SERVICE}/{lid}/query", FIELDS) for mode, lid, _ in MODES}
         stops_raw = fetch_all(client, f"{SERVICE}/{STOPS_LAYER}/query", ["objectid", "code1", "name"])
-        districts = fetch_all(client, DISTRICTS_URL, ["objectid", "name", "ploshcha", "naselenya"])
+        districts = fetch_all(client, DISTRICTS_URL, ["objectid", "name", "ploshcha"])
     print(f"вивантажено за {time.time() - t0:.0f} с: " + ", ".join(f"{m} {len(v)}" for m, v in raw.items())
           + f", зупинок {len(stops_raw)}, районів {len(districts)}")
 
@@ -226,7 +227,7 @@ def build(out: Path) -> dict:
         stop_routes[segments[s][1]] |= rs
     district_stats: dict[str, dict] = {}
     # район може складатися з кількох полігонів (Дніпровський — два): об'єднуємо за назвою;
-    # площа й населення в ГІС записані на весь район, тож беруться з першого полігона
+    # площа в ГІС записана на весь район, тож береться з першого полігона; населення — статистика, та сама, що в tools/build_access.py
     parts: dict[str, tuple[dict, list]] = {}
     for d in districts:
         if d.get("geometry"):
@@ -237,8 +238,8 @@ def build(out: Path) -> dict:
         inside = [i for i, s in enumerate(stops) if s[2] is not None and poly.contains(Point(s[2] / SCALE, s[3] / SCALE))]
         rset = set().union(*(stop_routes[i] for i in inside)) if inside else set()
         area = float(props.get("ploshcha") or 0) or None
-        pop = float(props.get("naselenya") or 0) or None
         name = str(props.get("name") or "").replace(" район", "").strip()
+        pop = float(DISTRICTS[name][0]) if name in DISTRICTS else None
         district_stats[name] = {
             "stops": len(inside), "routes": len(rset), "area_km2": area, "population": pop,
             "stops_per_km2": round(len(inside) / area, 2) if area else None,

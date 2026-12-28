@@ -2,7 +2,7 @@
 
 Дає двійнику головне — відповідь «кому чого бракує і де це виправити»:
 
-* **Мешканці** — дазиметрична оцінка: населення району (ГІС Києва) розподілено між житловими будівлями району
+* **Мешканці** — дазиметрична оцінка: населення району (статистика на 01.01.2022) розподілено між житловими будівлями району
   пропорційно загальній площі (площа сліду × поверхи × вага класу). Це не облік, а оцінка; сума по району точна.
 * **Відстані** — пішки від центру будівлі до найближчого об'єкта кожної з 13 послуг (tools/services.py) дорогами,
   стежками й дворами (tools/walk.py), крок 10 м; до парків і лісів — до найближчого входу в полігон.
@@ -48,6 +48,7 @@ from app.config import settings
 from tools.build_buildings import PMTILES, RAW
 from tools.build_buildings import OUT as TILES_OUT
 from tools import walk
+from tools.build_population import DISTRICTS
 from tools.services import (GREEN_MIN_HA, IDS, LOW_RISE, MULTI_STOREY, SERVICES, SNAPSHOT_OF, PUBLIC, UA, green_polygons, osm_points,
                             recycling_points, shelter_registry, snapshot_points)
 
@@ -58,11 +59,10 @@ NONE = 65535
 KX, KY = walk.KX, walk.KY
 ALERTS = ("https://data.kyivcity.gov.ua/dataset/bb0f27d3-00e2-414a-9d6e-a8b6633f8a2a/resource/"
           "5e4fb8a8-f0c8-4a12-885f-192d1f0dba75/download/airalerts.json")
-# У шарі районів ГІС немає населення Святошинського району; значення — наявне населення на 01.12.2021 з прес-бюлетеня
-# № 12 за 2021 рік Головного управління статистики у м. Києві (svyat-2023.kyivcity.gov.ua/files/2022/1/27/PB_12_2021.doc)
-POP_FALLBACK = {"Святошинський": 340607}
-POP_NOTE = ("Населення районів — з ГІС Києва (дату там не вказано); Святошинський — Головне управління статистики у м. Києві, "
-            "01.12.2021. Зміни після лютого 2022 року не враховано.")
+# Населення районів — офіційна статистика на 01.01.2022 (tools/build_population.py, там і джерело). У шарі районів ГІС теж є
+# населення, але без дати й без Святошинського району, і разом воно на 0,3 млн менше.
+POPULATION = {name: row[0] for name, row in DISTRICTS.items()}
+POP_NOTE = "Населення районів — офіційна статистика на 01.01.2022. Зміни після лютого 2022 року не враховано."
 WEIGHT = {"apartment": 1.0, "house": 0.5, "wooden": 0.4, "historic": 0.6}   # частка житла в загальній площі класу
 
 TYPES = ["інше", "садибна забудова", "історична забудова", "3–8 поверхів, широка секція (сталінки та ін.)",
@@ -155,12 +155,12 @@ def shapes_of(geoms: np.ndarray):
 
 def districts():
     r = httpx.get(f"{settings.arcgis_base}/Адреси_полі/FeatureServer/1/query", timeout=90, headers=UA,
-                  params={"where": "1=1", "outFields": "name,naselenya,ploshcha", "outSR": 4326, "f": "geojson"}).raise_for_status()
+                  params={"where": "1=1", "outFields": "name", "outSR": 4326, "f": "geojson"}).raise_for_status()
     out: dict[str, dict] = {}
     for f in r.json()["features"]:           # Дніпровський район у шарі — двома записами: полігони об'єднуються
-        p, name = f["properties"], str(f["properties"]["name"]).strip()
+        name = str(f["properties"]["name"]).strip()
         g = shape(f["geometry"])
-        d = out.setdefault(name, {"population": p.get("naselenya") or POP_FALLBACK.get(name), "area_km2": 0.0, "geom": g})
+        d = out.setdefault(name, {"population": POPULATION[name], "area_km2": 0.0, "geom": g})
         d["geom"] = shapely.union(d["geom"], g if g.is_valid else g.buffer(0))
     for d in out.values():
         d["area_km2"] = round(d["geom"].area * KX * KY / 1e6, 1)
