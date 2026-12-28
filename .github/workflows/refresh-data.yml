@@ -13,6 +13,7 @@
 #   * стратегічний профіль міста й районів (tools/build_profile.py, ≈1,5 хв) — один запис на місяць: щоночі перевіряється, чи є
 #     запис за поточний місяць, тож пропущений запуск чи недоступне джерело не лишає прогалини; вручну й після перерахунку
 #     доступності запис поточного місяця оновлюється; поруч лягає запис по будинках access/months/<місяць>.kdt, ≈160 КБ;
+#   * територія для розвитку (tools/build_land.py, ≈1 хв: ГІС Києва, OpenStreetMap через Overture) — разом із транспортною доступністю;
 #   * звернення до 1551 (tools/build_appeals.py, ≈20 с на місяць) — щоночі перевіряється, чи є в сумах попередній повний місяць;
 #   * зміни зелені за 2017–2026 роки (tools/build_green_history.py, ≈3 хв) — разом із доступністю; новий рік додають у SCENES вручну
 #     після серпня;
@@ -113,6 +114,10 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.profile || inputs.transit || inputs.buildings || inputs.access
         continue-on-error: true   # недоступне джерело відкладає запис на наступну ніч
         run: python -m tools.build_profile ${{ github.event_name == 'schedule' && '--monthly' || '' }}
+      - name: Територія для розвитку
+        if: steps.transit.outputs.due == 'true' && (github.event_name != 'workflow_dispatch' || inputs.profile || inputs.transit || inputs.buildings || inputs.access)
+        continue-on-error: true   # недоступне джерело лишає попередній розрахунок
+        run: python -m tools.build_land
       - name: Звернення до 1551 за районами
         continue-on-error: true   # недоступне джерело відкладає місяць на наступну ніч
         run: python -m tools.build_appeals
