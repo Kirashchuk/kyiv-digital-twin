@@ -1,6 +1,8 @@
 """Населення й місткість: арифметика, порядок варіантів, перевірка на відомих роках, готовий файл."""
 import json
+from pathlib import Path
 
+from tools import build_access
 from tools import build_population as m
 
 
@@ -47,3 +49,10 @@ def test_published_file_matches_the_tool():
         assert out["population"][v] == [round(x, -3) for x in m.population(v)]
         assert out["school"][v] == [round(x, -2) for x in m.pupils(v)]
         assert out["kindergarten"][v] == [round(x, -2) for x in m.kindergarten(v)]
+
+
+def test_homes_follow_official_population():
+    """Мешканці будинків і прогноз беруть населення районів з одного місця."""
+    city = json.loads((Path(__file__).resolve().parents[2] / "frontend/public/access/city.json").read_text(encoding="utf-8"))
+    assert {k: d["population"] for k, d in city["districts"].items()} == {k: v[0] for k, v in m.DISTRICTS.items()}
+    assert city["population_note"] == build_access.POP_NOTE
