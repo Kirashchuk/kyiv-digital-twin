@@ -7,6 +7,7 @@ import type { Appeals } from './appeals-core';
 import type { Population } from './population-core';
 import type { GreenHistory } from './change-core';
 import type { Goals } from './goals-core';
+import { readCells, type Cells, type Land } from './land-core';
 import type { History, Profile } from './profile-core';
 import type { WalkNet } from './walk-core';
 
@@ -192,6 +193,9 @@ export const loadGreenHistory = once<GreenHistory>(() => json('green-history.jso
 export const loadGreenChange = once<Uint8Array>(() => fetchKdt(`${DIR}green-change.kdt`));
 /** Цілі міста з Плану заходів і факт зі звіту; файл ведеться вручну, бо документи скановані. */
 export const loadGoals = once<Goals>(() => json('goals.json'));
+/** Територія для розвитку (tools/build_land.py): площі й квадрати 250 м. */
+export const loadLand = once<Land>(() => json('land.json'));
+export const loadLandCells = once<Cells>(async () => { const [d, raw] = await Promise.all([loadLand(), fetchKdt(`${DIR}land.kdt`)]); return readCells(raw, d.grid); });
 export const loadAppeals = once<Appeals>(() => json('appeals.json'));
 export const loadPopulation = once<Population>(() => json('population.json'));
 
