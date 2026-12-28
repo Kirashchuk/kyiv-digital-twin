@@ -103,6 +103,14 @@ if (part('main')) {
   await page.waitForSelector('#s-body .places li', { timeout: STEP }).catch(() => {});
   check('зміни в часі: зелень району й карта', await page.waitForFunction(() => window.__kdt.state.paint?.key === 'change:green', null, { timeout: STEP }).then(() => true, () => false)
     && await page.locator('#s-body .col').count() === 5 && await page.locator('#s-body .places li').count() > 0, await text(page, '#s-body .stat'));
+  // територія для розвитку: квадрати резерву, один вид резерву
+  await page.click('#tab-strategy [data-view=land]', { timeout: STEP }).catch(() => {});
+  const squares = (key) => page.waitForFunction((k) => window.__kdt.state.paint?.key === k && window.__kdt.state.paint.cells.at.length, key, { timeout: STEP }).then((h) => h.jsonValue(), () => 0);
+  await page.waitForSelector('#s-body [data-land]', { timeout: STEP }).catch(() => {});
+  const whole = await squares('land:all');
+  await page.click('#s-body [data-land=garages]', { timeout: STEP }).catch(() => {});
+  const garages = await squares('land:garages');
+  check('територія для розвитку на карті', whole > 1000 && garages > 50 && garages < whole, `${whole} квадратів, гаражі ${garages}`);
   await page.click('#rail [data-tab=data]', { timeout: STEP }).catch(() => {});
 
   // 3) таблиці міста: відкрити, знайти, побачити на карті

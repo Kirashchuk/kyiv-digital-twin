@@ -1,7 +1,7 @@
 // Аналітичні шари deck.gl поверх MapLibre: семантичні 3D-будівлі, тіні від сонця, точки, лінії, сітки.
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import type { Layer, PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import { TileLayer, _Tileset2D as Tileset2D } from '@deck.gl/geo-layers';
 import { load, parse } from '@loaders.gl/core';
 import { PMTiles } from 'pmtiles';
@@ -15,7 +15,7 @@ import { routeLayers, routeTooltip } from './routes-layers';
 import { vehicleLayer, vehicleTooltip } from './vehicles';
 import { tooSlow } from './device';
 import { lowerQuality, pixelRatio, quality, qualityChoice, qualityLevel } from './quality';
-import { emit, state, terrainExaggeration } from './state';
+import { emit, state, terrainExaggeration, type Squares } from './state';
 import { BuildingLayer } from './building-layer';
 import { sceneOn } from './render/mode';
 import { motion, Scene } from './render/scene';
@@ -459,6 +459,7 @@ export class DeckController {
     if (own !== undefined) return own ? { text: own } : null;
     if (info.layer?.id === 'dots' && info.object) return { text: dotTooltip(info.object as any) };
     if (info.layer?.id === 'servicepoints' && info.index >= 0) { const n = state.paint?.points?.name(info.index); return n ? { text: n } : null; }
+    if (info.layer?.id === 'squares') { const n = info.object != null && state.paint?.cells?.text(info.object as number); return n ? { text: n } : null; }
     if (info.layer?.id === 'tablerows') { const n = info.object != null && state.rows?.name(info.object as number); return n ? { text: n } : null; }
     const p: any = (info.object as any)?.properties ?? info.object;
     const id = info.layer?.id.split('-')[0];
@@ -486,6 +487,7 @@ export class DeckController {
     const below = (m: LayerMeta) => ['polygon', 'extrusion', 'line', 'routes'].includes(m.style?.kind);
     const dots = this.dotsShown();
     if (dots) layers.push(dotLayer());
+    if (state.paint?.cells) layers.push(this.squares(state.paint.key, state.paint.cells));
     for (const meta of [...cat.layers.filter(below), ...cat.layers.filter((m) => !below(m))]) {
       if (!state.enabled.has(meta.id) || (dots && meta.id === 'buildings')) continue;
       const l = this.layerFor(meta);
@@ -520,11 +522,19 @@ export class DeckController {
   private labelKey = '';
   /** Аналіз на масштабі міста — кружками кварталів (dots.ts); дані для них довантажуються, коли знадобляться. */
   private dotsShown() {
-    const on = !!state.paint && this.map.getZoom() < DOTS_BELOW;
+    const on = !!state.paint && !state.paint.cells && this.map.getZoom() < DOTS_BELOW;
     document.body.classList.toggle('far', on);
     this.wasDots = on;
     if (on && !dotsReady()) { void prepareDots().then(() => this.render()); return false; }
     return on;
+  }
+
+  /** Квадрати аналізу лежать на землі, під будинками. */
+  private squares(key: string, q: Squares): Layer {
+    const gk = state.terrain ? this.groundRev : -1;
+    return new SolidPolygonLayer<number>({ id: 'squares', data: q.at, pickable: true, autoHighlight: true, highlightColor: [28, 35, 33, 60],
+      getPolygon: (i) => { const [w, s, e, n] = q.box(i), z = this.ground((w + e) / 2, (s + n) / 2); return [[w, s, z], [e, s, z], [e, n, z], [w, n, z]]; },
+      getFillColor: (i) => [...q.color(i), 205], parameters: { depthWriteEnabled: false } as any, updateTriggers: { getPolygon: [key, gk], getFillColor: [key] } });
   }
 
   /** Рядки відкритої таблиці: на масштабі міста точки менші, вибрана — більша й темна. */

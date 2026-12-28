@@ -59,7 +59,7 @@ async function boot() {
       if (p.objectid) void showBuilding({ oid: p.objectid, props: p, lon: info.coordinate?.[0], lat: info.coordinate?.[1] });
       return;
     }
-    if (layerId !== 'overlay' && layerId !== 'trees') void objectCard().then((m) => m.showObject(layerId, info));
+    if (!['overlay', 'trees', 'squares'].includes(layerId)) void objectCard().then((m) => m.showObject(layerId, info));
   };
   let plannerReady: Promise<typeof import('./ui/planner')> | null = null;
   const ensurePlanner = () => (plannerReady ??= planner().then((m) => { m.initPlanner(); m.initFlood(); return m; }));
@@ -171,7 +171,7 @@ async function boot() {
   ]);
   // панелі, які найімовірніше відкриють наступними, — у фоні, коли браузер вільний
   idle(() => { void objectCard(); void dataTab(); void planner(); });
-  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?s=<район> — стратегічний профіль (&v=goals — цілі, &v=changes — зміни в часі), ?game=… — місто, змінене у грі
+  // посилання: ?b=номер_будівлі — паспорт, ?plan=… — готовий план, ?t=… — таблиця, ?s=<район> — стратегічний профіль (&v=goals — цілі, &v=changes — зміни в часі, &v=land — території), ?game=… — місто, змінене у грі
   const q = new URLSearchParams(location.search);
   if (/^[a-z_]+$/.test(q.get('t') ?? '')) { (await dataTab()).openTableLink(q.get('t')!); openTab('data'); }
   if (q.has('s')) { (await strategyTab()).openProfileLink(q.get('s')!, q.get('v')); openTab('strategy'); }

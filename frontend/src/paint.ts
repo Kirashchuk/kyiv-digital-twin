@@ -2,7 +2,7 @@
 // синя в межах норми, помаранчева поза нею; їх розрізняють і люди з порушенням сприйняття кольорів.
 import { districtOf, loadBase, loadCity, loadDistances, loadNeeds, loadServicePoints, loadTransitLevels, radiusFor, radiusText, type Points } from './access';
 import { groups, num, type Indicator } from './profile-core';
-import { emit, state } from './state';
+import { emit, state, type Squares } from './state';
 
 type RGB = [number, number, number];
 export const hexRgb = (h: string): RGB => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -25,8 +25,8 @@ export const FLOOR_LEGEND: [string, string][] = [['#ded9ce', 'до 5'], ['#cdbea
 
 let legend: { title: string; rows: [string, string][]; note?: string } | null = null;
 
-export function setPaint(key: string, color: (oid: number) => RGB | null, title: string, rows: [string, string][], note?: string, points?: Points) {
-  state.paint = { key, color, rows, points };
+export function setPaint(key: string, color: (oid: number) => RGB | null, title: string, rows: [string, string][], note?: string, points?: Points, cells?: Squares) {
+  state.paint = { key, color, rows, points, cells };
   legend = { title, rows, note };
   state.enabled.add('buildings');
   renderLegend();
