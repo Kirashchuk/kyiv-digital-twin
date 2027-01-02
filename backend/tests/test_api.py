@@ -69,12 +69,17 @@ def test_routes_snapshot_file_is_consistent():
 def test_paused_transport_keeps_the_normal_network():
     """Порожні шари трамваїв і тролейбусів — це зупинка електротранспорту, інші порожні шари — збій джерела."""
     from tools.build_routes import paused_modes
-    full = {"tram": 800, "trolleybus": 1500, "bus": 6000, "minibus": 4600, "rail": 80}
-    assert paused_modes(full, {"tram": "2026-12-23"}, "2026-12-26") == {}                        # рух відновлено
+    full = {"tram": 23, "trolleybus": 45, "bus": 100, "minibus": 90, "rail": 1}
+    seen = {"tram": "2026-12-23"}
+    assert paused_modes(full, full, seen, "2026-12-26") == {}                        # рух відновлено
     off = {**full, "tram": 0, "trolleybus": 0}
-    assert paused_modes(off, {"tram": "2026-12-23"}, "2026-12-26") == {"tram": "2026-12-23", "trolleybus": "2026-12-26"}
+    both = {"tram": "2026-12-23", "trolleybus": "2026-12-26"}
+    assert paused_modes(off, full, seen, "2026-12-26") == both
+    assert paused_modes({**full, "tram": 2, "trolleybus": 4}, full, seen, "2026-12-26") == both   # їздять одиниці
+    assert paused_modes({**full, "tram": 15, "bus": 40}, full, {}, "2026-12-26") == {}            # звичайні зміни мережі
+    assert paused_modes(off, {}, seen, "2026-12-26") == both                         # знімка ще немає
     with pytest.raises(RuntimeError):
-        paused_modes({**off, "bus": 0}, {}, "2026-12-26")
+        paused_modes({**off, "bus": 0}, full, {}, "2026-12-26")
 
 
 def test_air_alert_without_token_is_stub(client, monkeypatch):

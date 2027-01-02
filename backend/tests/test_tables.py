@@ -55,7 +55,7 @@ def test_index_lists_every_table():
     assert INDEX["format"] == "kdt-tables/1" and len(IDS) == len(set(IDS)) >= 20
     topics = set(INDEX["topics"])
     for t in INDEX["tables"]:
-        assert t["topic"] in topics and t["count"] > 0 and t["source_name"] and t["source_url"].startswith("https://"), t["id"]
+        assert t["topic"] in topics and (t["count"] > 0 or t["id"] in bt.MAY_BE_EMPTY) and t["source_name"] and t["source_url"].startswith("https://"), t["id"]
 
 
 @pytest.mark.parametrize("name", IDS)
@@ -67,7 +67,7 @@ def test_table_file(name):
     for c, v in t["data"].items():
         values = bt.unpack(v)
         assert len(values) == t["count"], c
-        assert any(x is not None for x in values), f"порожній стовпець {c}"
+        assert any(x is not None for x in values) or (not t["count"] and name in bt.MAY_BE_EMPTY), f"порожній стовпець {c}"
     for k in ("lon", "lat", "building"):
         assert k not in t or len(t[k]) == t["count"]
     if "lon" in t:
