@@ -178,7 +178,7 @@ async function showTransit(home: Home, my: number) {
   box.innerHTML = `<h2>Чим звідси виїхати</h2>
     <div class="score lvl"><b>${t.level}</b><span>із 6, доступність ${LEVELS[t.level]}<br/>${compare}</span>
       <div class="pips" role="img" aria-label="Рівень ${t.level} із 6">${[1, 2, 3, 4, 5, 6].map((l) => `<i style="background:${l <= t.level ? LEVEL_COLOR[t.level] : '#e9e6dd'}"></i>`).join('')}</div></div>
-    ${off && electricMatters(t) ? `<p class="note">Трамваїв і тролейбусів зараз немає в ГІС міста, найімовірніше вони стоять. ${t.noPower.level < t.level ? `Без них рівень ${t.noPower.level}.` : 'Рівень без них той самий.'} Нижче звичайний розклад.</p>` : ''}
+    ${off && electricMatters(t) ? `<p class="note">Більшості трамваїв і тролейбусів зараз немає в ГІС міста, найімовірніше вони стоять. ${t.noPower.level < t.level ? `Без них рівень ${t.noPower.level}.` : 'Рівень без них той самий.'} Нижче звичайний розклад.</p>` : ''}
     ${t.rides.length ? `<p class="sub">Поруч ${routesWord(t.rides.length)}, у будень із 7:00 до 9:00 разом ≈ ${n} ${plural(n, 'рейс', 'рейси', 'рейсів')} на годину в один бік. ${dark}</p>
       <ul class="svc rides">${top.map(rideHtml).join('')}</ul>${rest.length ? `<details><summary>Ще ${routesWord(rest.length)}</summary><ul class="svc rides">${rest.map(rideHtml).join('')}</ul></details>` : ''}`
       : `<p class="sub">У межах ${c.reach_m.bus} м пішки немає зупинки з рейсами вранці, а в межах ${c.reach_m.metro} м — метро чи електрички. ${dark}</p>`}

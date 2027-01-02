@@ -192,7 +192,7 @@ function levels(t: TransitCity, paused: Record<string, string>, names: string[])
   if (!el) return;
   const r = t.residents, all = total(r.levels), good = (n: string) => share(t.districts[n].levels, 4, 6), worse = (n: string) => t.districts[n].worse_no_power / total(t.districts[n].levels);
   const since = paused.tram && paused.trolleybus ? [paused.tram, paused.trolleybus].sort()[1].split('-').reverse().join('.') : null;
-  el.innerHTML = `${since ? `<p class="note">Трамваїв і тролейбусів зараз немає в ГІС міста (помічено ${since}), найімовірніше вони стоять. Без них добру доступність мають ${pct(share(r.levels_no_power, 4, 6))} киян. <button id="d-now" class="link">Показати на карті</button></p>` : ''}
+  el.innerHTML = `${since ? `<p class="note">Більшості трамваїв і тролейбусів зараз немає в ГІС міста (помічено ${since}), найімовірніше вони стоять. Без них добру доступність мають ${pct(share(r.levels_no_power, 4, 6))} киян. <button id="d-now" class="link">Показати на карті</button></p>` : ''}
     <div class="stat"><b>${pct(share(r.levels, 4, 6))}</b><span>киян живуть там, де за звичайного розкладу транспортна доступність добра, від 4 із 6. У ${pct(share(r.levels, 0, 1))} вона дуже слабка або її немає</span></div>
     <h2>Скільки киян на кожному рівні</h2>
     ${bars(LEVELS.map((name, l) => ({ label: `${l}, ${name}`, value: r.levels[l], text: pct(r.levels[l] / all), color: LEVEL_COLOR[l], tip: `Рівень ${l}, ${name}: ${people(r.levels[l])}` })).reverse(), SEQ)}

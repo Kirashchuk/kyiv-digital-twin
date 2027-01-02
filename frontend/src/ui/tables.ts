@@ -221,7 +221,7 @@ function drawRows(append = false) {
   const { t, rows, hot } = open!, body = document.querySelector('#sheet tbody');
   if (!body) return;
   const html = rows.slice(append ? body.childElementCount : 0, open!.shown).map((i) => `<tr data-i="${i}" tabindex="0"${i === hot ? ' class="hot"' : ''}>${t.columns.map((c) => `<td class="${c.type}">${cellHtml(c, t.col[c.id][i])}</td>`).join('')}</tr>`).join('');
-  if (append) body.insertAdjacentHTML('beforeend', html); else body.innerHTML = html || `<tr><td colspan="${t.columns.length}">За цим запитом рядків немає</td></tr>`;
+  if (append) body.insertAdjacentHTML('beforeend', html); else body.innerHTML = html || `<tr><td colspan="${t.columns.length}">${t.n ? 'За цим запитом рядків немає' : 'Зараз у джерелі немає жодного рядка'}</td></tr>`;
 }
 
 /** Після зміни відбору чи сортування: рядки, лічильник, діаграма й точки на карті. */

@@ -584,8 +584,8 @@ def petitions():
     src, updated = portal("be62b7cf-cbfb-4b2f-8235-e51594fa910f")
     rows = []
     for r in src:
-        status = clean(r["status"].replace("*", ""))
-        if status.startswith("Підписання завершено") or re.search(r"(?i:\bзвільн\w+)|[А-ЯІЇЄ][а-яіїє’']+ [А-ЯІЇЄ]\. ?[А-ЯІЇЄ]\.", r["title"]):
+        status = clean((r["status"] or "").replace("*", ""))
+        if not status or status.startswith("Підписання завершено") or re.search(r"(?i:\bзвільн\w+)|[А-ЯІЇЄ][а-яіїє’']+ [А-ЯІЇЄ]\. ?[А-ЯІЇЄ]\.", r["title"]):
             continue  # петиції без підписів і ті, що стосуються конкретних людей, не показуємо
         rows.append({"name": clean(r["title"]), "kind": clean(r["kind"]), "status": status.lower(), "votes": num(r["count"]), "since": day(r["startDate"]), "url": r["url"]})
     return rows, updated
@@ -680,6 +680,9 @@ def homes(tables: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+MAY_BE_EMPTY = {"fairs"}   # лише майбутні дати: після свят місто ще не оголосило жодної
+
+
 def build(ids: list[str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -691,7 +694,7 @@ def build(ids: list[str]) -> None:
         for t, job in jobs:
             try:
                 rows, updated = job.result()
-                if not rows and t.id != "fairs":
+                if not rows and t.id not in MAY_BE_EMPTY:
                     raise RuntimeError("джерело повернуло порожній набір")
             except Exception as e:  # noqa: BLE001 — одне недоступне джерело не зупиняє решту
                 failed.append(t.id)

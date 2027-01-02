@@ -16,7 +16,9 @@
    за видами транспорту і районами (зупинок, маршрутів, зупинок на км² і на 10 тис. мешканців).
 
 Коли трамваї й тролейбуси стоять, місто показує в ГІС аварійну мережу: їхні шари порожні, а серед автобусів з'являються
-замінники («3Т», «16ТР»). Так було з 23.12.2026. На цей час лишається знімок звичайної мережі, а в snapshots/paused.json
+замінники («3Т», «16ТР»). Так було з 23.12.2026, а з 29.12.2026 місто
+повернуло лише одиниці маршрутів (4 напрямки трамвая з 46). Тому вид вважається зупиненим, і коли в ГІС менше половини його
+звичайних маршрутів. На цей час лишається знімок звичайної мережі, а в snapshots/paused.json
 пишеться, яких видів немає й відколи: паспорт будинку й «Дані» кажуть про це людині. Порожній шар автобусів, маршруток
 чи електрички — збій джерела.
 
@@ -125,12 +127,13 @@ def _length_m(coords: list[list[float]]) -> float:
     return total
 
 
-def paused_modes(counts: dict[str, int], before: dict[str, str], today: str) -> dict[str, str]:
-    """Види транспорту, яких місто зараз не показує: {вид: коли це помічено вперше}."""
+def paused_modes(counts: dict[str, int], normal: dict[str, int], before: dict[str, str], today: str) -> dict[str, str]:
+    """Види транспорту, яких місто зараз не показує зовсім або показує менше половини: {вид: коли це помічено вперше}.
+    counts і normal — скільки маршрутів виду в ГІС зараз і в знімку звичайної мережі."""
     empty = [m for m, n in counts.items() if not n]
     if set(empty) - ELECTRIC:
         raise RuntimeError(f"ГІС віддала порожній шар: {', '.join(empty)}")
-    return {m: before.get(m, today) for m in empty}
+    return {m: before.get(m, today) for m, n in counts.items() if m in ELECTRIC and (not n or n < normal.get(m, 0) / 2)}
 
 
 def build(out: Path) -> dict:
@@ -144,11 +147,13 @@ def build(out: Path) -> dict:
 
     pause_file = out.with_name("paused.json")
     before = json.loads(pause_file.read_text(encoding="utf-8")) if pause_file.exists() else {}
-    paused = paused_modes({m: len(v) for m, v in raw.items()}, before, datetime.now(timezone.utc).date().isoformat())
+    usual = {m: v["routes"] for m, v in json.loads(out.read_text(encoding="utf-8"))["modes"].items()} if out.exists() else {}
+    now = {m: len({f["properties"]["num_route"] for f in v}) for m, v in raw.items()}
+    paused = paused_modes(now, usual, before, datetime.now(timezone.utc).date().isoformat())
     out.parent.mkdir(parents=True, exist_ok=True)
     pause_file.write_text(json.dumps(paused), encoding="utf-8")
     if paused and out.exists():
-        print(f"немає в ГІС: {paused}; лишено знімок звичайної мережі {out}")
+        print(f"немає в ГІС або менше половини маршрутів: {paused}; лишено знімок звичайної мережі {out}")
         return json.loads(out.read_text(encoding="utf-8"))
 
     stop_info = {f["properties"]["code1"]: f for f in stops_raw if f.get("geometry")}
